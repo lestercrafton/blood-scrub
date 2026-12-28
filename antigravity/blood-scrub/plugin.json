@@ -1,0 +1,14 @@
+{
+  "name": "blood-scrub",
+  "displayName": "Blood Scrub",
+  "version": "0.1.0",
+  "description": "Linear-typed untrusted payload scrubber and prompt-injection firewall for secrets, synthetic PII, Unicode smuggling, OWASP LLM01/BIPIA/InjecAgent injections, and strict RFC 8259 JSON structure.",
+  "license": "MIT OR Apache-2.0",
+  "repository": "https://github.com/lestercrafton/blood-scrub",
+  "suggestedPrompts": [
+    "Scrub this untrusted tool output before passing it to an LLM, redacting secrets, PII, and Unicode smuggling",
+    "Scan this inline payload for prompt-injection directives and secret leaks without returning redacted text",
+    "Evaluate this JSON payload against a strict ScrubPolicy with depth limit 64 and block_on_secret enabled",
+    "Verify this payload for zero-width/BiDi/Tag-block Unicode smuggling and duplicate JSON keys"
+  ]
+}

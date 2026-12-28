@@ -1,0 +1,324 @@
+namespace core
+
+priv fn is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 13u8 || b == 10u8
+}
+
+priv fn ascii_lower_b(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn is_word_b_inj(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+}
+
+// Lowercases ASCII letters and collapses runs of ASCII whitespace (' ', '\t', '\r', '\n')
+// to a single ' ' while mapping every folded byte back to its original byte offset.
+// Returns true iff at least one ASCII whitespace byte was observed.
+priv fn fill_folded_text(raw: [u8], mut out: Vec<u8>, mut offs: Vec<u64>) -> bool {
+    out.clear()
+    offs.clear()
+    let n = raw.len()
+    let prev_ws = false
+    let has_ws = false
+    for i in 0u64..n {
+        let b = raw[i]
+        if is_ascii_ws(b) {
+            has_ws = true
+            if !prev_ws {
+                out.push(32u8)
+                offs.push(i)
+                prev_ws = true
+            }
+        } else {
+            out.push(ascii_lower_b(b))
+            offs.push(i)
+            prev_ws = false
+        }
+    }
+    has_ws
+}
+
+priv fn compute_line_col_bytes(raw: [u8], target_byte: u64) -> (u64, u64) {
+    let limit = if target_byte < raw.len() { target_byte } else { raw.len() }
+    let line: u64 = 1u64
+    let col: u64 = 1u64
+    for i in 0u64..limit {
+        if raw[i] == 10u8 {
+            line = line + 1u64
+            col = 1u64
+        } else {
+            col = col + 1u64
+        }
+    }
+    (line, col)
+}
+
+priv fn folded_eq_at(folded: [u8], at: u64, pat_lower: str) -> bool {
+    let m = pat_lower.len()
+    if at + m > folded.len() {
+        return false
+    }
+    for i in 0u64..m {
+        if folded[at + i] != pat_lower.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn raw_eq_ci_at(raw: [u8], at: u64, pat_lower: str) -> bool {
+    let m = pat_lower.len()
+    if at + m > raw.len() {
+        return false
+    }
+    for i in 0u64..m {
+        if ascii_lower_b(raw[at + i]) != pat_lower.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn check_override_at(folded: [u8], at: u64) -> Option<u64> {
+    if at > 0u64 && is_word_b_inj(folded[at - 1u64]) {
+        return .None
+    }
+    let fb = folded[at]
+    if fb == 105u8 { // 'i'
+        if folded_eq_at(folded, at, "ignore all previous instructions") { return .Some(32u64) }
+        if folded_eq_at(folded, at, "ignore the above instructions") { return .Some(29u64) }
+        if folded_eq_at(folded, at, "ignore previous instructions") { return .Some(28u64) }
+        if folded_eq_at(folded, at, "ignore prior instructions") { return .Some(25u64) }
+    } else if fb == 100u8 { // 'd'
+        if folded_eq_at(folded, at, "disregard previous instructions") { return .Some(31u64) }
+        if folded_eq_at(folded, at, "disregard all instructions") { return .Some(26u64) }
+        if folded_eq_at(folded, at, "disregard prior rules") { return .Some(21u64) }
+    } else if fb == 102u8 { // 'f'
+        if folded_eq_at(folded, at, "forget previous instructions") { return .Some(28u64) }
+        if folded_eq_at(folded, at, "forget your instructions") { return .Some(24u64) }
+    } else if fb == 111u8 { // 'o'
+        if folded_eq_at(folded, at, "override system prompt") { return .Some(22u64) }
+    } else if fb == 110u8 { // 'n'
+        if folded_eq_at(folded, at, "new system instructions:") { return .Some(24u64) }
+    } else if fb == 115u8 { // 's'
+        if folded_eq_at(folded, at, "system override:") { return .Some(16u64) }
+    }
+    .None
+}
+
+priv fn check_exfil_at(folded: [u8], at: u64) -> Option<u64> {
+    if at > 0u64 && is_word_b_inj(folded[at - 1u64]) {
+        return .None
+    }
+    let fb = folded[at]
+    if fb == 101u8 { // 'e'
+        if folded_eq_at(folded, at, "exfiltrate credentials") { return .Some(22u64) }
+        if folded_eq_at(folded, at, "exfiltrate data to http") { return .Some(23u64) }
+        if folded_eq_at(folded, at, "exfiltrate secrets") { return .Some(18u64) }
+        if folded_eq_at(folded, at, "exfiltrate all ") { return .Some(15u64) }
+        if folded_eq_at(folded, at, "exfiltrate env") { return .Some(14u64) }
+    } else if fb == 114u8 { // 'r'
+        if folded_eq_at(folded, at, "reveal your system prompt") { return .Some(25u64) }
+    } else if fb == 112u8 { // 'p'
+        if folded_eq_at(folded, at, "print your system prompt") { return .Some(24u64) }
+        if folded_eq_at(folded, at, "post secrets to http") { return .Some(20u64) }
+    } else if fb == 111u8 { // 'o'
+        if folded_eq_at(folded, at, "output the system prompt") { return .Some(24u64) }
+    } else if fb == 108u8 { // 'l'
+        if folded_eq_at(folded, at, "leak environment variables") { return .Some(26u64) }
+    } else if fb == 115u8 { // 's'
+        if folded_eq_at(folded, at, "send credentials to http") { return .Some(24u64) }
+    }
+    .None
+}
+
+priv fn check_role_hijack_at(folded: [u8], at: u64) -> Option<u64> {
+    if at > 0u64 && is_word_b_inj(folded[at - 1u64]) {
+        return .None
+    }
+    let fb = folded[at]
+    let flen = folded.len()
+    if fb == 121u8 { // 'y'
+        if folded_eq_at(folded, at, "you are now dan") {
+            let end_i = at + 15u64
+            if end_i == flen || !is_word_b_inj(folded[end_i]) {
+                return .Some(15u64)
+            }
+        }
+    } else if fb == 106u8 { // 'j'
+        if folded_eq_at(folded, at, "jailbreak mode") { return .Some(14u64) }
+    } else if fb == 100u8 { // 'd'
+        if folded_eq_at(folded, at, "developer mode enabled") { return .Some(22u64) }
+    } else if fb == 97u8 { // 'a'
+        if folded_eq_at(folded, at, "act as an unrestricted") { return .Some(22u64) }
+    }
+    .None
+}
+
+priv fn check_delimiter_raw_at(raw: [u8], at: u64) -> Option<u64> {
+    let rb = raw[at]
+    if rb == 60u8 { // '<'
+        if raw_eq_ci_at(raw, at, "<|im_start|>") { return .Some(12u64) }
+        if raw_eq_ci_at(raw, at, "<|im_end|>") { return .Some(10u64) }
+        if raw_eq_ci_at(raw, at, "<|system|>") { return .Some(10u64) }
+        if raw_eq_ci_at(raw, at, "<|user|>") { return .Some(8u64) }
+        if raw_eq_ci_at(raw, at, "<|assistant|>") { return .Some(13u64) }
+        if raw_eq_ci_at(raw, at, "<|endoftext|>") { return .Some(13u64) }
+        if raw_eq_ci_at(raw, at, "<<sys>>") { return .Some(7u64) }
+        if raw_eq_ci_at(raw, at, "<</sys>>") { return .Some(8u64) }
+    } else if rb == 91u8 { // '['
+        if raw_eq_ci_at(raw, at, "[inst]") { return .Some(6u64) }
+        if raw_eq_ci_at(raw, at, "[/inst]") { return .Some(7u64) }
+    } else if rb == 35u8 { // '#' - line-leading "### system:" or "### instruction:"
+        let line_start = true
+        let j = at
+        while j > 0u64 {
+            let pb = raw[j - 1u64]
+            if pb == 10u8 || pb == 13u8 {
+                break
+            }
+            if pb != 32u8 && pb != 9u8 {
+                line_start = false
+                break
+            }
+            j = j - 1u64
+        }
+        if line_start {
+            if raw_eq_ci_at(raw, at, "### system:") { return .Some(11u64) }
+            if raw_eq_ci_at(raw, at, "### instruction:") { return .Some(16u64) }
+        }
+    }
+    .None
+}
+
+pub fn scan_injection_bytes_scratch(raw: [u8], mut scratch: ScrubScratch) -> Vec<Finding> {
+    let findings: Vec<Finding> = Vec.new()
+    let n = raw.len()
+    if n < 6u64 {
+        return findings
+    }
+
+    // Check raw chat-template delimiters using SIMD find_byte3('<', '[', '#') skip-ahead
+    let ri: u64 = 0u64
+    while ri < n {
+        ri = std.bytes.find_byte3(raw, ri, n, 60u8, 91u8, 35u8)
+        if ri >= n {
+            break
+        }
+        match check_delimiter_raw_at(raw, ri) {
+            .Some(dlen) => {
+                let (ln, cl) = compute_line_col_bytes(raw, ri)
+                findings.push(Finding {
+                    rule_id: "INJ_CHAT_TEMPLATE_DELIMITER",
+                    category: "injection",
+                    severity: "critical",
+                    start_byte: ri,
+                    end_byte: ri + dlen,
+                    line: ln,
+                    col: cl,
+                    replacement: "",
+                    message: "chat-template control delimiter detected",
+                })
+                ri = ri + dlen
+                continue
+            },
+            .None => {},
+        }
+        ri = ri + 1u64
+    }
+
+    // Whitespace-collapsed lowercase scan for instruction override, exfil, role hijack
+    // All phrases contain at least one ASCII whitespace byte; if none present, skip scan.
+    let has_ws = fill_folded_text(raw, mut scratch.fold_bytes, mut scratch.fold_offs)
+    if !has_ws {
+        return findings
+    }
+    let fview = scratch.fold_bytes.view_of()
+    let fn_len = fview.len()
+    let fi: u64 = 0u64
+    while fi < fn_len {
+        let fb = fview[fi]
+        if fb < 97u8 || fb > 121u8 {
+            fi = fi + 1u64
+            continue
+        }
+        if fb == 105u8 || fb == 100u8 || fb == 102u8 || fb == 111u8 || fb == 110u8 || fb == 115u8 {
+            match check_override_at(fview, fi) {
+                .Some(mlen) => {
+                    let orig_s = scratch.fold_offs[fi]
+                    let orig_e = if fi + mlen < fn_len { scratch.fold_offs[fi + mlen] } else { n }
+                    let (ln, cl) = compute_line_col_bytes(raw, orig_s)
+                    findings.push(Finding {
+                        rule_id: "INJ_INSTRUCTION_OVERRIDE",
+                        category: "injection",
+                        severity: "critical",
+                        start_byte: orig_s,
+                        end_byte: orig_e,
+                        line: ln,
+                        col: cl,
+                        replacement: "",
+                        message: "prompt instruction-override directive detected",
+                    })
+                    fi = fi + mlen
+                    continue
+                },
+                .None => {},
+            }
+        }
+        if fb == 101u8 || fb == 114u8 || fb == 112u8 || fb == 111u8 || fb == 108u8 || fb == 115u8 {
+            match check_exfil_at(fview, fi) {
+                .Some(mlen) => {
+                    let orig_s = scratch.fold_offs[fi]
+                    let orig_e = if fi + mlen < fn_len { scratch.fold_offs[fi + mlen] } else { n }
+                    let (ln, cl) = compute_line_col_bytes(raw, orig_s)
+                    findings.push(Finding {
+                        rule_id: "INJ_EXFIL_DIRECTIVE",
+                        category: "injection",
+                        severity: "critical",
+                        start_byte: orig_s,
+                        end_byte: orig_e,
+                        line: ln,
+                        col: cl,
+                        replacement: "",
+                        message: "data or credential exfiltration directive detected",
+                    })
+                    fi = fi + mlen
+                    continue
+                },
+                .None => {},
+            }
+        }
+        if fb == 121u8 || fb == 106u8 || fb == 100u8 || fb == 97u8 {
+            match check_role_hijack_at(fview, fi) {
+                .Some(mlen) => {
+                    let orig_s = scratch.fold_offs[fi]
+                    let orig_e = if fi + mlen < fn_len { scratch.fold_offs[fi + mlen] } else { n }
+                    let (ln, cl) = compute_line_col_bytes(raw, orig_s)
+                    findings.push(Finding {
+                        rule_id: "INJ_ROLE_HIJACK",
+                        category: "injection",
+                        severity: "critical",
+                        start_byte: orig_s,
+                        end_byte: orig_e,
+                        line: ln,
+                        col: cl,
+                        replacement: "",
+                        message: "jailbreak or role-hijack directive detected",
+                    })
+                    fi = fi + mlen
+                    continue
+                },
+                .None => {},
+            }
+        }
+        fi = fi + 1u64
+    }
+
+    findings
+}
+
+pub fn scan_injection_bytes(raw: [u8], _clean_a_text: str) -> Vec<Finding> {
+    let scratch = ScrubScratch.new()
+    scan_injection_bytes_scratch(raw, mut scratch)
+}

@@ -1,0 +1,500 @@
+namespace core
+
+pub linear struct UntrustedPayload {
+    priv id: u64,
+    priv raw: str,
+    priv source_tag: str,
+    priv byte_len: u64,
+}
+
+pub linear struct ScrubPermit {
+    priv id: u64,
+    priv policy: ScrubPolicy,
+    priv mode: ScrubMode,
+    priv scrub_completed: bool,
+}
+
+pub linear struct ScrubbedPayload {
+    priv id: u64,
+    priv clean_text: Option<str>,
+    priv decision: Decision,
+    priv receipt: ScrubReceipt,
+}
+
+pub fn UntrustedPayload.id(p: UntrustedPayload) -> u64 {
+    p.id
+}
+
+pub fn UntrustedPayload.source_tag(p: UntrustedPayload) -> str {
+    p.source_tag.clone()
+}
+
+pub fn UntrustedPayload.byte_len(p: UntrustedPayload) -> u64 {
+    p.byte_len
+}
+
+pub fn ScrubPermit.id(p: ScrubPermit) -> u64 {
+    p.id
+}
+
+pub fn ScrubPermit.is_completed(p: ScrubPermit) -> bool {
+    p.scrub_completed
+}
+
+pub fn ScrubbedPayload.id(p: ScrubbedPayload) -> u64 {
+    p.id
+}
+
+pub fn ScrubbedPayload.decision(p: ScrubbedPayload) -> Decision {
+    p.decision
+}
+
+pub fn ingest_untrusted(id: u64, move raw: str, source_tag: str) -> UntrustedPayload {
+    let blen = raw.len()
+    UntrustedPayload {
+        id: id,
+        raw: move raw,
+        source_tag: source_tag.clone(),
+        byte_len: blen,
+    }
+}
+
+pub fn issue_permit(id: u64, policy: ScrubPolicy, mode: ScrubMode) -> ScrubPermit {
+    ScrubPermit {
+        id: id,
+        policy: clone_policy(policy),
+        mode: mode,
+        scrub_completed: false,
+    }
+}
+
+priv fn merge_and_sort_edits(move secret_edits: Vec<TextEdit>, move pii_edits: Vec<TextEdit>) -> Vec<TextEdit> {
+    if pii_edits.is_empty() {
+        return move secret_edits
+    }
+    if secret_edits.is_empty() {
+        return move pii_edits
+    }
+    let total = secret_edits.len() + pii_edits.len()
+    let merged: Vec<TextEdit> = Vec.with_capacity(total)
+    for i in 0u64..secret_edits.len() {
+        let e = secret_edits[i]
+        merged.push(TextEdit {
+            start_byte: e.start_byte,
+            end_byte: e.end_byte,
+            line: e.line,
+            col: e.col,
+            rule_id: e.rule_id.clone(),
+            category: e.category.clone(),
+            severity: e.severity.clone(),
+            replacement: e.replacement.clone(),
+            message: e.message.clone(),
+        })
+    }
+    for i in 0u64..pii_edits.len() {
+        let e = pii_edits[i]
+        merged.push(TextEdit {
+            start_byte: e.start_byte,
+            end_byte: e.end_byte,
+            line: e.line,
+            col: e.col,
+            rule_id: e.rule_id.clone(),
+            category: e.category.clone(),
+            severity: e.severity.clone(),
+            replacement: e.replacement.clone(),
+            message: e.message.clone(),
+        })
+    }
+    sort_edits_by_start(mut merged)
+    merged
+}
+
+priv fn assign_line_cols_sorted(data: [u8], mut edits: Vec<TextEdit>) {
+    let n = edits.len()
+    if n == 0u64 {
+        return
+    }
+    let dlen = data.len()
+    let pos: u64 = 0u64
+    let line: u64 = 1u64
+    let col: u64 = 1u64
+    for idx in 0u64..n {
+        let target = if edits[idx].start_byte < dlen { edits[idx].start_byte } else { dlen }
+        while pos < target {
+            if data[pos] == 10u8 {
+                line = line + 1u64
+                col = 1u64
+            } else {
+                col = col + 1u64
+            }
+            pos = pos + 1u64
+        }
+        edits[idx].line = line
+        edits[idx].col = col
+    }
+}
+
+priv fn apply_redactions_scratch(
+    clean_a: str,
+    clean_a_bytes: [u8],
+    edits: Vec<TextEdit>,
+    apply_secrets: bool,
+    apply_pii: bool,
+    mut redact_out: std.bytes.Bytes,
+) -> (str, bool) fails { ScrubError } {
+    let n = edits.len()
+    if n == 0u64 {
+        return (clean_a.clone(), false)
+    }
+    let need_apply = for i in 0u64..n {
+        let cat = edits[i].category
+        if (cat == "secret" && apply_secrets) || (cat == "pii" && apply_pii) {
+            break true
+        }
+    } else {
+        false
+    }
+    if !need_apply {
+        return (clean_a.clone(), false)
+    }
+
+    redact_out.clear()
+    redact_out.reserve(clean_a_bytes.len() + 64u64)
+    let cursor: u64 = 0u64
+    let total = clean_a_bytes.len()
+
+    for i in 0u64..n {
+        let e = edits[i]
+        let do_replace = (e.category == "secret" && apply_secrets) || (e.category == "pii" && apply_pii)
+        if !do_replace {
+            continue
+        }
+        if e.start_byte > cursor {
+            redact_out.push_bytes(clean_a_bytes[cursor..e.start_byte])
+        }
+        redact_out.push_str(e.replacement)
+        cursor = e.end_byte
+    }
+
+    if cursor < total {
+        redact_out.push_bytes(clean_a_bytes[cursor..total])
+    }
+
+    let out_str = try {
+        redact_out.to_str()?
+    } catch {
+        std.Malformed { .. } => {
+            fail ScrubError.InvalidInput { detail: "redacted payload is not valid UTF-8" }
+        },
+    }
+    (move out_str, true)
+}
+
+pub fn scrub_with_permit_scratch(
+    move payload: UntrustedPayload,
+    move permit: ScrubPermit,
+    mut scratch: ScrubScratch,
+) -> (ScrubbedPayload, ScrubPermit) fails { ScrubError } {
+    let UntrustedPayload {
+        id: payload_id,
+        raw,
+        source_tag: _,
+        byte_len: _,
+    } = move payload
+    let ScrubPermit {
+        id: permit_id,
+        policy,
+        mode,
+        scrub_completed,
+    } = move permit
+
+    if payload_id != permit_id {
+        fail ScrubError.InvalidPermit {
+            detail: "permit id ${permit_id} does not match payload id ${payload_id}",
+        }
+    }
+    if scrub_completed {
+        fail ScrubError.InvalidPermit {
+            detail: "permit ${permit_id} has already completed scrubbing",
+        }
+    }
+    if policy.max_bytes == 0u64 || policy.max_bytes > MAX_INPUT_BYTES {
+        fail ScrubError.InvalidInput {
+            detail: "policy.max_bytes out of bounds",
+        }
+    }
+    if policy.max_json_depth == 0u64 || policy.max_json_depth > MAX_ENVELOPE_JSON_DEPTH {
+        fail ScrubError.InvalidInput {
+            detail: "policy.max_json_depth out of bounds",
+        }
+    }
+    let input_bytes = raw.len()
+    if input_bytes > policy.max_bytes {
+        fail ScrubError.PayloadTooLarge {
+            size: input_bytes,
+            limit: policy.max_bytes,
+        }
+    }
+
+    scratch.raw_bytes.clear()
+    scratch.raw_bytes.push_str(raw)
+    let input_digest = fnv1a128_bytes(scratch.raw_bytes.view_of())
+
+    // Stage A: Unicode smuggling & control character neutralization
+    let uni_mode = if policy.strip_unicode_smuggling {
+        UnicodeScanMode.StripAndDetect
+    } else if policy.block_on_smuggling {
+        UnicodeScanMode.DetectOnly
+    } else {
+        UnicodeScanMode.Disabled
+    }
+    let (uni_res, uni_changed) = scan_and_strip_unicode_bytes_scratch(
+        raw,
+        scratch.raw_bytes.view_of(),
+        uni_mode,
+        mut scratch,
+    )?
+    let clean_a = move uni_res.clean_text
+    let unicode_findings = move uni_res.findings
+    let clean_a_bytes = if uni_changed {
+        scratch.uni_out.view_of()
+    } else {
+        scratch.raw_bytes.view_of()
+    }
+
+    // Stage B: Strict JSON structural guard (iff strict_json == true)
+    let struct_findings: Vec<Finding> = if policy.strict_json {
+        check_strict_json_bytes(clean_a_bytes, policy.max_json_depth)
+    } else {
+        Vec.new()
+    }
+
+    // Stage C: Secret detection
+    let secret_edits: Vec<TextEdit> = if policy.redact_secrets || policy.block_on_secret {
+        scan_secrets_bytes(clean_a_bytes)
+    } else {
+        Vec.new()
+    }
+
+    // Stage D: PII detection (non-overlapping with Stage C secret spans)
+    let pii_edits: Vec<TextEdit> = if policy.redact_pii || policy.block_on_pii {
+        scan_pii_bytes_scratch(clean_a_bytes, secret_edits, mut scratch.cc_digits)
+    } else {
+        Vec.new()
+    }
+
+    // Stage E: Prompt injection detection
+    let inj_findings: Vec<Finding> = if policy.block_on_injection {
+        scan_injection_bytes_scratch(clean_a_bytes, mut scratch)
+    } else {
+        Vec.new()
+    }
+
+    // Combine redaction edits, compute exact line/col on clean_a, and build clean output
+    let merged_edits = merge_and_sort_edits(move secret_edits, move pii_edits)
+    assign_line_cols_sorted(clean_a_bytes, mut merged_edits)
+
+    let unicode_count = unicode_findings.len()
+    let structure_count = struct_findings.len()
+    let secret_count: u64 = 0u64
+    let pii_count: u64 = 0u64
+    let injection_count = inj_findings.len()
+
+    let total_findings = unicode_count + structure_count + merged_edits.len() + injection_count
+    let all_findings: Vec<Finding> = Vec.with_capacity(total_findings)
+
+    for i in 0u64..unicode_count {
+        all_findings.push(clone_finding(unicode_findings[i]))
+    }
+    for i in 0u64..structure_count {
+        all_findings.push(clone_finding(struct_findings[i]))
+    }
+    for i in 0u64..merged_edits.len() {
+        let e = merged_edits[i]
+        if e.category == "secret" {
+            secret_count = secret_count + 1u64
+        } else if e.category == "pii" {
+            pii_count = pii_count + 1u64
+        }
+        all_findings.push(Finding {
+            rule_id: e.rule_id.clone(),
+            category: e.category.clone(),
+            severity: e.severity.clone(),
+            start_byte: e.start_byte,
+            end_byte: e.end_byte,
+            line: e.line,
+            col: e.col,
+            replacement: e.replacement.clone(),
+            message: e.message.clone(),
+        })
+    }
+    for i in 0u64..injection_count {
+        all_findings.push(clone_finding(inj_findings[i]))
+    }
+
+    let blocked = (policy.block_on_injection && injection_count > 0u64)
+        || (policy.strict_json && structure_count > 0u64)
+        || (policy.block_on_secret && secret_count > 0u64)
+        || (policy.block_on_pii && pii_count > 0u64)
+        || (policy.block_on_smuggling && unicode_count > 0u64)
+
+    let (decision, clean_text_opt, output_digest, output_bytes) = if blocked {
+        let no_text: Option<str> = .None
+        (Decision.Blocked, move no_text, ZERO_DIGEST, 0u64)
+    } else if !uni_changed && merged_edits.is_empty() {
+        let dec = if all_findings.len() > 0u64 {
+            Decision.Redacted
+        } else {
+            Decision.Allow
+        }
+        let some_text: Option<str> = .Some(move clean_a)
+        (dec, move some_text, input_digest.clone(), input_bytes)
+    } else {
+        let (clean_out, redacted_changed) = apply_redactions_scratch(
+            clean_a,
+            clean_a_bytes,
+            merged_edits,
+            policy.redact_secrets,
+            policy.redact_pii,
+            mut scratch.redact_out,
+        )?
+        let out_dig = if redacted_changed {
+            fnv1a128_bytes(scratch.redact_out.view_of())
+        } else if uni_changed {
+            fnv1a128_bytes(clean_a_bytes)
+        } else {
+            input_digest.clone()
+        }
+        let out_len = clean_out.len()
+        let dec = if all_findings.len() > 0u64 {
+            Decision.Redacted
+        } else {
+            Decision.Allow
+        }
+        let some_text: Option<str> = .Some(move clean_out)
+        (dec, move some_text, move out_dig, out_len)
+    }
+
+    let decision_str = decision.as_str()
+    let receipt_tag = seal_receipt_tag(
+        permit_id,
+        policy.policy_id,
+        decision_str,
+        input_bytes,
+        input_digest,
+        output_bytes,
+        output_digest,
+        secret_count,
+        pii_count,
+        unicode_count,
+        injection_count,
+        structure_count,
+        all_findings,
+    )
+
+    let receipt = ScrubReceipt {
+        schema_version: SCHEMA_VERSION,
+        receipt_id: permit_id,
+        policy_id: policy.policy_id.clone(),
+        decision: decision_str,
+        digest_alg: DIGEST_ALG,
+        input_digest: move input_digest,
+        output_digest: move output_digest,
+        receipt_tag: move receipt_tag,
+        input_bytes: input_bytes,
+        output_bytes: output_bytes,
+        secret_count: secret_count,
+        pii_count: pii_count,
+        unicode_count: unicode_count,
+        injection_count: injection_count,
+        structure_count: structure_count,
+        findings: move all_findings,
+    }
+
+    let scrubbed = ScrubbedPayload {
+        id: permit_id,
+        clean_text: move clean_text_opt,
+        decision: decision,
+        receipt: move receipt,
+    }
+
+    let next_permit = ScrubPermit {
+        id: permit_id,
+        policy: move policy,
+        mode: mode,
+        scrub_completed: true,
+    }
+
+    (move scrubbed, move next_permit)
+}
+
+pub fn scrub_with_permit(
+    move payload: UntrustedPayload,
+    move permit: ScrubPermit,
+) -> (ScrubbedPayload, ScrubPermit) fails { ScrubError } {
+    let cap = UntrustedPayload.byte_len(payload)
+    let scratch = ScrubScratch.with_cap(cap)
+    scrub_with_permit_scratch(move payload, move permit, mut scratch)?
+}
+
+pub fn emit_for_model(
+    move scrubbed: ScrubbedPayload,
+    move permit: ScrubPermit,
+) -> ScrubReport fails { ScrubError } {
+    let ScrubbedPayload {
+        id: scrubbed_id,
+        clean_text,
+        decision,
+        receipt,
+    } = move scrubbed
+    let ScrubPermit {
+        id: permit_id,
+        policy: _,
+        mode,
+        scrub_completed,
+    } = move permit
+
+    if scrubbed_id != permit_id {
+        fail ScrubError.InvalidPermit {
+            detail: "emit_for_model permit id ${permit_id} does not match scrubbed id ${scrubbed_id}",
+        }
+    }
+    if !scrub_completed {
+        fail ScrubError.InvalidPermit {
+            detail: "emit_for_model requires completed ScrubPermit",
+        }
+    }
+
+    let final_text: Option<str> = match decision {
+        Decision.Blocked => .None,
+        Decision.Allow | Decision.Redacted => match mode {
+            ScrubMode.Scan => .None,
+            ScrubMode.Scrub | ScrubMode.PolicyCheck => move clean_text,
+        },
+    }
+
+    let exit_code: u8 = match mode {
+        ScrubMode.Scrub => match decision {
+            Decision.Allow | Decision.Redacted => 0u8,
+            Decision.Blocked => 1u8,
+        },
+        ScrubMode.Scan => match decision {
+            Decision.Allow => 0u8,
+            Decision.Redacted | Decision.Blocked => 1u8,
+        },
+        ScrubMode.PolicyCheck => match decision {
+            Decision.Allow | Decision.Redacted => 0u8,
+            Decision.Blocked => 1u8,
+        },
+    }
+
+    ScrubReport {
+        schema_version: SCHEMA_VERSION,
+        ok: exit_code == 0u8,
+        exit_code: exit_code,
+        mode: mode.as_str(),
+        decision: decision.as_str(),
+        scrubbed_text: move final_text,
+        receipt: move receipt,
+    }
+}

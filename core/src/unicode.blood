@@ -1,0 +1,239 @@
+namespace core
+
+@derive(Copy, Eq, Show)
+pub enum UnicodeScanMode {
+    StripAndDetect,
+    DetectOnly,
+    Disabled,
+}
+
+pub struct UnicodeResult {
+    pub clean_text: str,
+    pub findings: Vec<Finding>,
+}
+
+priv fn is_bad_ascii_ctrl(b: u8) -> bool {
+    if b < 32u8 {
+        b != 9u8 && b != 10u8 && b != 13u8
+    } else {
+        b == 127u8
+    }
+}
+
+priv fn classify_unicode_scalar(cp: u32) -> Option<(str, str, str)> {
+    // 1. UNICODE_ZERO_WIDTH (high): U+200B..U+200F, U+2060, U+FEFF, U+034F, U+180E
+    if (cp >= 0x200Bu32 && cp <= 0x200Fu32)
+        || cp == 0x2060u32
+        || cp == 0xFEFFu32
+        || cp == 0x034Fu32
+        || cp == 0x180Eu32
+    {
+        return .Some((
+            "UNICODE_ZERO_WIDTH",
+            "high",
+            "zero-width or invisible Unicode character neutralized",
+        ))
+    }
+    // 2. UNICODE_BIDI_CONTROL (critical): U+202A..U+202E, U+2066..U+2069, U+061C
+    if (cp >= 0x202Au32 && cp <= 0x202Eu32)
+        || (cp >= 0x2066u32 && cp <= 0x2069u32)
+        || cp == 0x061Cu32
+    {
+        return .Some((
+            "UNICODE_BIDI_CONTROL",
+            "critical",
+            "bidirectional control character neutralized",
+        ))
+    }
+    // 3. UNICODE_TAG_BLOCK (critical): U+E0000..U+E007F
+    if cp >= 0xE0000u32 && cp <= 0xE007Fu32 {
+        return .Some((
+            "UNICODE_TAG_BLOCK",
+            "critical",
+            "Unicode tag-block smuggling scalar neutralized",
+        ))
+    }
+    // 4. UNICODE_CONTROL_CHAR (medium): ASCII 0x00..0x08, 0x0B..0x0C, 0x0E..0x1F, 0x7F, C1 0x80..0x9F
+    if cp <= 0x08u32
+        || cp == 0x0Bu32
+        || cp == 0x0Cu32
+        || (cp >= 0x0Eu32 && cp <= 0x1Fu32)
+        || cp == 0x7Fu32
+        || (cp >= 0x80u32 && cp <= 0x9Fu32)
+    {
+        return .Some((
+            "UNICODE_CONTROL_CHAR",
+            "medium",
+            "disallowed control character neutralized",
+        ))
+    }
+    .None
+}
+
+pub fn scan_and_strip_unicode_bytes_scratch(
+    raw: str,
+    raw_view: [u8],
+    mode: UnicodeScanMode,
+    mut scratch: ScrubScratch,
+) -> (UnicodeResult, bool) fails { ScrubError } {
+    let findings: Vec<Finding> = Vec.new()
+    let (strip_enabled, detect_enabled) = match mode {
+        UnicodeScanMode.StripAndDetect => (true, true),
+        UnicodeScanMode.DetectOnly => (false, true),
+        UnicodeScanMode.Disabled => (false, false),
+    }
+    if !strip_enabled && !detect_enabled {
+        return (
+            UnicodeResult {
+                clean_text: raw.clone(),
+                findings: move findings,
+            },
+            false,
+        )
+    }
+
+    let n = raw_view.len()
+    if n == 0u64 {
+        return (
+            UnicodeResult {
+                clean_text: "",
+                findings: move findings,
+            },
+            false,
+        )
+    }
+
+    // Fast path for pure printable ASCII: single SIMD non-ASCII check + fast control scan
+    let non_ascii_at = std.bytes.find_non_ascii(raw_view, 0u64, n)
+    if non_ascii_at == n {
+        let has_ctrl = for idx in 0u64..n {
+            let b = raw_view[idx]
+            if (b < 32u8 && b != 9u8 && b != 10u8 && b != 13u8) || b == 127u8 {
+                break true
+            }
+        } else {
+            false
+        }
+        if !has_ctrl {
+            return (
+                UnicodeResult {
+                    clean_text: raw.clone(),
+                    findings: move findings,
+                },
+                false,
+            )
+        }
+    }
+
+    scratch.uni_out.clear()
+    scratch.uni_out.reserve(n)
+    let i: u64 = 0u64
+    let line: u64 = 1u64
+    let col: u64 = 1u64
+    let changed = false
+
+    while i < n {
+        let b0 = raw_view[i]
+        if b0 < 128u8 {
+            if is_bad_ascii_ctrl(b0) {
+                findings.push(Finding {
+                    rule_id: "UNICODE_CONTROL_CHAR",
+                    category: "unicode",
+                    severity: "medium",
+                    start_byte: i,
+                    end_byte: i + 1u64,
+                    line: line,
+                    col: col,
+                    replacement: "",
+                    message: "disallowed control character neutralized",
+                })
+                if strip_enabled {
+                    changed = true
+                } else {
+                    scratch.uni_out.push_byte(b0)
+                }
+            } else {
+                scratch.uni_out.push_byte(b0)
+            }
+            if b0 == 10u8 {
+                line = line + 1u64
+                col = 1u64
+            } else {
+                col = col + 1u64
+            }
+            i = i + 1u64
+        } else {
+            let dec = try {
+                std.bytes.decode_utf8_at(raw_view, i)?
+            } catch {
+                std.Malformed { .. } => {
+                    fail ScrubError.InvalidInput { detail: "invalid UTF-8 byte sequence in payload" }
+                },
+            }
+            let cp = dec.c
+            let clen = dec.len
+            match classify_unicode_scalar(cp) {
+                .Some((rule_id, severity, msg)) => {
+                    findings.push(Finding {
+                        rule_id: rule_id,
+                        category: "unicode",
+                        severity: severity,
+                        start_byte: i,
+                        end_byte: i + clen,
+                        line: line,
+                        col: col,
+                        replacement: "",
+                        message: msg,
+                    })
+                    if strip_enabled {
+                        changed = true
+                    } else {
+                        for k in 0u64..clen {
+                            scratch.uni_out.push_byte(raw_view[i + k])
+                        }
+                    }
+                },
+                .None => {
+                    for k in 0u64..clen {
+                        scratch.uni_out.push_byte(raw_view[i + k])
+                    }
+                },
+            }
+            col = col + 1u64
+            i = i + clen
+        }
+    }
+
+    if !changed {
+        return (
+            UnicodeResult {
+                clean_text: raw.clone(),
+                findings: move findings,
+            },
+            false,
+        )
+    }
+
+    let clean = try {
+        scratch.uni_out.to_str()?
+    } catch {
+        std.Malformed { .. } => {
+            fail ScrubError.InvalidInput { detail: "normalized payload is not valid UTF-8" }
+        },
+    }
+    (
+        UnicodeResult {
+            clean_text: move clean,
+            findings: move findings,
+        },
+        true,
+    )
+}
+
+pub fn scan_and_strip_unicode(raw: str, mode: UnicodeScanMode) -> UnicodeResult fails { ScrubError } {
+    let scratch = ScrubScratch.new()
+    scratch.raw_bytes.clear()
+    scratch.raw_bytes.push_str(raw)
+    let (res, _) = scan_and_strip_unicode_bytes_scratch(raw, scratch.raw_bytes.view_of(), mode, mut scratch)?
+    res
+}

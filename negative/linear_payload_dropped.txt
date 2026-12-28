@@ -1,0 +1,6 @@
+namespace neg
+
+pub fn dropped_payload(move raw: str) -> u64 {
+    let payload = core.ingest_untrusted(1u64, move raw, "neg")
+    core.UntrustedPayload.id(payload)
+}

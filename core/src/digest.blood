@@ -1,0 +1,133 @@
+namespace core
+
+// Non-cryptographic 128-bit dual-lane structural digest (fnv1a128-noncrypto).
+// Provides structural tamper-evidence for receipts only; NOT a cryptographic MAC/HMAC.
+
+priv const FNV_OFFSET_BASIS_0: u64 = 14695981039346656037u64
+priv const FNV_PRIME_0: u64 = 1099511628211u64
+priv const LANE1_INIT: u64 = 11400714819323198485u64
+priv const LANE1_ADD: u64 = 0x9e3779b97f4a7c15u64
+priv const LANE1_MUL: u64 = 6364136223846793005u64
+priv const MIX_MUL: u64 = 0xbf58476d1ce4e5b9u64
+
+priv fn finalize_lane(h_in: u64) -> u64 {
+    let h = h_in ^ (h_in >> 30u64)
+    let h2 = h.wrapping_mul(MIX_MUL)
+    h2 ^ (h2 >> 27u64)
+}
+
+priv fn step_lanes(h0: u64, h1: u64, b: u8) -> (u64, u64) {
+    let b64 = b.to_u64()
+    let next0 = (h0 ^ b64).wrapping_mul(FNV_PRIME_0)
+    let next1 = std.u64.rotate_left(h1 ^ b64.wrapping_add(LANE1_ADD), 13u64).wrapping_mul(LANE1_MUL)
+    (next0, next1)
+}
+
+priv fn feed_bytes_lanes(h0_in: u64, h1_in: u64, data: [u8]) -> (u64, u64) {
+    let h0 = h0_in
+    let h1 = h1_in
+    let n = data.len()
+    for i in 0u64..n {
+        let (n0, n1) = step_lanes(h0, h1, data[i])
+        h0 = n0
+        h1 = n1
+    }
+    (h0, h1)
+}
+
+priv fn feed_u64_le(h0_in: u64, h1_in: u64, val: u64) -> (u64, u64) {
+    let h0 = h0_in
+    let h1 = h1_in
+    for shift_i in 0u64..8u64 {
+        let b = ((val >> (shift_i * 8u64)) & 255u64).to_u8()
+        let (n0, n1) = step_lanes(h0, h1, b)
+        h0 = n0
+        h1 = n1
+    }
+    (h0, h1)
+}
+
+priv fn feed_str_len_prefixed(h0_in: u64, h1_in: u64, s: str) -> (u64, u64) {
+    let n = s.len()
+    let (h0, h1) = feed_u64_le(h0_in, h1_in, n)
+    for i in 0u64..n {
+        let (n0, n1) = step_lanes(h0, h1, s.byte(i))
+        h0 = n0
+        h1 = n1
+    }
+    (h0, h1)
+}
+
+priv fn format_lanes_hex(h0: u64, h1: u64) -> str {
+    let f0 = finalize_lane(h0)
+    let f1 = finalize_lane(h1)
+    let out = std.bytes.Bytes.with_capacity(32u64)
+    out.push_hex(f0, 16u64, .Lower)
+    out.push_hex(f1, 16u64, .Lower)
+    out.into_str_lossy()
+}
+
+pub fn fnv1a128_bytes(data: [u8]) -> str {
+    let (h0, h1) = feed_bytes_lanes(FNV_OFFSET_BASIS_0, LANE1_INIT, data)
+    format_lanes_hex(h0, h1)
+}
+
+pub fn fnv1a128_str(s: str) -> str {
+    let h0 = FNV_OFFSET_BASIS_0
+    let h1 = LANE1_INIT
+    let n = s.len()
+    for i in 0u64..n {
+        let (n0, n1) = step_lanes(h0, h1, s.byte(i))
+        h0 = n0
+        h1 = n1
+    }
+    format_lanes_hex(h0, h1)
+}
+
+pub fn seal_receipt_tag(
+    receipt_id: u64,
+    policy_id: str,
+    decision: str,
+    input_bytes: u64,
+    input_digest: str,
+    output_bytes: u64,
+    output_digest: str,
+    secret_count: u64,
+    pii_count: u64,
+    unicode_count: u64,
+    injection_count: u64,
+    structure_count: u64,
+    findings: Vec<Finding>,
+) -> str {
+    let (h0, h1) = feed_str_len_prefixed(FNV_OFFSET_BASIS_0, LANE1_INIT, SCHEMA_VERSION)
+    let (b0, b1) = feed_u64_le(h0, h1, receipt_id)
+    let (c0, c1) = feed_str_len_prefixed(b0, b1, policy_id)
+    let (d0, d1) = feed_str_len_prefixed(c0, c1, decision)
+    let (e0, e1) = feed_str_len_prefixed(d0, d1, input_digest)
+    let (f0, f1) = feed_str_len_prefixed(e0, e1, output_digest)
+    let (g0, g1) = feed_u64_le(f0, f1, input_bytes)
+    let (k0, k1) = feed_u64_le(g0, g1, output_bytes)
+    let (m0, m1) = feed_u64_le(k0, k1, secret_count)
+    let (n0, n1) = feed_u64_le(m0, m1, pii_count)
+    let (p0, p1) = feed_u64_le(n0, n1, unicode_count)
+    let (q0, q1) = feed_u64_le(p0, p1, injection_count)
+    let (r0, r1) = feed_u64_le(q0, q1, structure_count)
+
+    h0 = r0
+    h1 = r1
+    let fn_len = findings.len()
+    let (s0, s1) = feed_u64_le(h0, h1, fn_len)
+    h0 = s0
+    h1 = s1
+    for i in 0u64..fn_len {
+        let f = findings[i]
+        let (x0, x1) = feed_str_len_prefixed(h0, h1, f.rule_id)
+        let (y0, y1) = feed_str_len_prefixed(x0, x1, f.category)
+        let (z0, z1) = feed_u64_le(y0, y1, f.start_byte)
+        let (w0, w1) = feed_u64_le(z0, z1, f.end_byte)
+        h0 = w0
+        h1 = w1
+    }
+
+    format_lanes_hex(h0, h1)
+}

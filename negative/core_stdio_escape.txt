@@ -1,0 +1,6 @@
+namespace neg
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("core cannot touch stdio")
+    0u8
+}

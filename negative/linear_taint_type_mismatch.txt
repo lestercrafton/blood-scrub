@@ -1,0 +1,7 @@
+namespace neg
+
+pub fn bypass_scrub(move raw: str) -> core.ScrubReport fails { core.ScrubError } {
+    let untrusted = core.ingest_untrusted(1u64, move raw, "neg")
+    let permit = core.issue_permit(1u64, core.default_policy(), core.ScrubMode.Scrub)
+    core.emit_for_model(move untrusted, move permit)?
+}

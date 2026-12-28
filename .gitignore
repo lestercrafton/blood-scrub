@@ -1,0 +1,25 @@
+# Generated synthetic secret fixtures (regenerate with `python3 -I bench/generate_corpus.py`)
+bench/fixtures/corpus_500.jsonl
+
+# Blood build/store artifacts and compiled binaries
+.blood/
+cli/blood-scrub
+core/blood-scrub
+*.wasm
+*.profdata
+*.o
+*.a
+*.dylib
+*.so
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+*~

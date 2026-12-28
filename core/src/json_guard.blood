@@ -1,0 +1,907 @@
+namespace core
+
+pub struct DecodedEnvelope {
+    pub payload: str,
+    pub policy: ScrubPolicy,
+    pub has_policy: bool,
+    pub source_tag: str,
+}
+
+pub struct DecodedSessionRequest {
+    pub op: str,
+    pub payload: str,
+    pub has_payload: bool,
+    pub policy: ScrubPolicy,
+    pub has_policy: bool,
+    pub source_tag: str,
+    pub id_kind: u8,
+    pub id_str: str,
+    pub id_i64: i64,
+}
+
+pub const SESSION_ID_NONE: u8 = 0u8
+pub const SESSION_ID_NULL: u8 = 1u8
+pub const SESSION_ID_STR: u8 = 2u8
+pub const SESSION_ID_INT: u8 = 3u8
+
+priv fn map_json_bad(b: std.json.Bad, src: [u8]) -> ScrubError {
+    ScrubError.InvalidJson {
+        detail: b.format_in(src),
+        offset: b.offset(),
+    }
+}
+
+priv fn check_dup_key(mut first_key: Option<str>, mut keys: Vec<str>, move key_s: str) -> bool {
+    match first_key {
+        .None => {
+            first_key = .Some(move key_s)
+            false
+        },
+        .Some(fk) => {
+            if fk == key_s {
+                return true
+            }
+            if keys.is_empty() {
+                keys.push(fk.clone())
+                keys.push(move key_s)
+                return false
+            }
+            if keys.len() < 16u64 {
+                for ki in 0u64..keys.len() {
+                    if keys[ki] == key_s {
+                        return true
+                    }
+                }
+            }
+            keys.push(move key_s)
+            false
+        },
+    }
+}
+
+priv fn has_dup_in_sorted_keys(mut keys: Vec<str>) -> Option<str> {
+    if keys.len() >= 16u64 {
+        keys.sort()
+        let n = keys.len()
+        for i in 1u64..n {
+            if keys[i] == keys[i - 1u64] {
+                return .Some(keys[i].clone())
+            }
+        }
+    }
+    .None
+}
+
+priv fn read_str_fast(c: std.json.Cursor, src: [u8]) -> str fails { ScrubError } {
+    let raw_s = try {
+        c.as_str_raw()?
+    } catch {
+        b => {
+            fail map_json_bad(b, src)
+        }
+    }
+    let rlen = raw_s.len()
+    if std.bytes.find_byte(raw_s, 0u64, rlen, 92u8) == rlen
+        && std.bytes.find_non_ascii(raw_s, 0u64, rlen) == rlen
+    {
+        return try {
+            std.bytes.to_str_ascii(raw_s)?
+        } catch {
+            std.Malformed { .. } => {
+                fail ScrubError.InvalidInput { detail: "invalid ASCII string" }
+            },
+        }
+    }
+    try {
+        c.as_str()?
+    } catch {
+        b => {
+            fail map_json_bad(b, src)
+        }
+    }
+}
+
+pub fn decode_policy_cursor(mut cur: std.json.Cursor, src: [u8]) -> ScrubPolicy fails { ScrubError } {
+    let k = try {
+        cur.kind()?
+    } catch {
+        b => {
+            fail map_json_bad(b, src)
+        }
+    }
+    match k {
+        .Object => {},
+        _ => {
+            fail ScrubError.InvalidJson {
+                detail: "policy must be a JSON object",
+                offset: cur.offset(),
+            }
+        },
+    }
+
+    let pol = default_policy()
+    let seen: u64 = 0u64
+
+    loop {
+        let field_opt = try {
+            cur.next_field()?
+        } catch {
+            b => {
+                fail map_json_bad(b, src)
+            }
+        }
+        match field_opt {
+            .Some(f) => {
+                if f.key_eq("policy_id") {
+                    if (seen & 1u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: policy_id", offset: f.value.offset() }
+                    }
+                    seen = seen | 1u64
+                    let v = read_str_fast(f.value, src)?
+                    if v.len() == 0u64 {
+                        fail ScrubError.InvalidInput { detail: "policy.policy_id must not be empty" }
+                    }
+                    pol.policy_id = move v
+                } else if f.key_eq("max_bytes") {
+                    if (seen & 2u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: max_bytes", offset: f.value.offset() }
+                    }
+                    seen = seen | 2u64
+                    let v = try {
+                        f.value.as_u64()?
+                    } catch {
+                        b => {
+                            fail map_json_bad(b, src)
+                        }
+                    }
+                    if v == 0u64 || v > MAX_INPUT_BYTES {
+                        fail ScrubError.InvalidInput {
+                            detail: "policy.max_bytes must be between 1 and ${MAX_INPUT_BYTES}",
+                        }
+                    }
+                    pol.max_bytes = v
+                } else if f.key_eq("max_json_depth") {
+                    if (seen & 4u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: max_json_depth", offset: f.value.offset() }
+                    }
+                    seen = seen | 4u64
+                    let v = try {
+                        f.value.as_u64()?
+                    } catch {
+                        b => {
+                            fail map_json_bad(b, src)
+                        }
+                    }
+                    if v == 0u64 || v > MAX_ENVELOPE_JSON_DEPTH {
+                        fail ScrubError.InvalidInput {
+                            detail: "policy.max_json_depth must be between 1 and ${MAX_ENVELOPE_JSON_DEPTH}",
+                        }
+                    }
+                    pol.max_json_depth = v
+                } else if f.key_eq("redact_secrets") {
+                    if (seen & 8u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: redact_secrets", offset: f.value.offset() }
+                    }
+                    seen = seen | 8u64
+                    pol.redact_secrets = try { f.value.as_bool()? } catch { b => { fail map_json_bad(b, src) } }
+                } else if f.key_eq("redact_pii") {
+                    if (seen & 16u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: redact_pii", offset: f.value.offset() }
+                    }
+                    seen = seen | 16u64
+                    pol.redact_pii = try { f.value.as_bool()? } catch { b => { fail map_json_bad(b, src) } }
+                } else if f.key_eq("strip_unicode_smuggling") {
+                    if (seen & 32u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: strip_unicode_smuggling", offset: f.value.offset() }
+                    }
+                    seen = seen | 32u64
+                    pol.strip_unicode_smuggling = try { f.value.as_bool()? } catch { b => { fail map_json_bad(b, src) } }
+                } else if f.key_eq("block_on_injection") {
+                    if (seen & 64u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: block_on_injection", offset: f.value.offset() }
+                    }
+                    seen = seen | 64u64
+                    pol.block_on_injection = try { f.value.as_bool()? } catch { b => { fail map_json_bad(b, src) } }
+                } else if f.key_eq("block_on_secret") {
+                    if (seen & 128u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: block_on_secret", offset: f.value.offset() }
+                    }
+                    seen = seen | 128u64
+                    pol.block_on_secret = try { f.value.as_bool()? } catch { b => { fail map_json_bad(b, src) } }
+                } else if f.key_eq("block_on_pii") {
+                    if (seen & 256u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: block_on_pii", offset: f.value.offset() }
+                    }
+                    seen = seen | 256u64
+                    pol.block_on_pii = try { f.value.as_bool()? } catch { b => { fail map_json_bad(b, src) } }
+                } else if f.key_eq("block_on_smuggling") {
+                    if (seen & 512u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: block_on_smuggling", offset: f.value.offset() }
+                    }
+                    seen = seen | 512u64
+                    pol.block_on_smuggling = try { f.value.as_bool()? } catch { b => { fail map_json_bad(b, src) } }
+                } else if f.key_eq("strict_json") {
+                    if (seen & 1024u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in policy: strict_json", offset: f.value.offset() }
+                    }
+                    seen = seen | 1024u64
+                    pol.strict_json = try { f.value.as_bool()? } catch { b => { fail map_json_bad(b, src) } }
+                } else {
+                    let key_s = try { f.key_str()? } catch { b => { fail map_json_bad(b, src) } }
+                    fail ScrubError.InvalidJson {
+                        detail: "unknown field in policy: ${key_s}",
+                        offset: f.value.offset(),
+                    }
+                }
+            },
+            .None => break,
+        }
+    }
+
+    pol
+}
+
+pub fn decode_envelope_bytes(raw: [u8], require_policy: bool) -> DecodedEnvelope fails { ScrubError } {
+    if raw.len() > MAX_SESSION_LINE_BYTES {
+        fail ScrubError.PayloadTooLarge { size: raw.len(), limit: MAX_SESSION_LINE_BYTES }
+    }
+    if raw.len() == 0u64 {
+        fail ScrubError.InvalidJson { detail: "empty JSON input", offset: 0u64 }
+    }
+    let cur = std.json.Cursor.new(raw)
+    let k = try {
+        cur.kind()?
+    } catch {
+        b => {
+            fail map_json_bad(b, raw)
+        }
+    }
+    match k {
+        .Object => {},
+        _ => {
+            fail ScrubError.InvalidJson {
+                detail: "envelope must be a JSON object",
+                offset: cur.offset(),
+            }
+        },
+    }
+
+    let payload: Option<str> = .None
+    let pol = default_policy()
+    let has_policy = false
+    let source_tag = "stdin"
+    let strict_override: Option<bool> = .None
+    let seen: u64 = 0u64
+
+    loop {
+        let field_opt = try {
+            cur.next_field()?
+        } catch {
+            b => {
+                fail map_json_bad(b, raw)
+            }
+        }
+        match field_opt {
+            .Some(f) => {
+                if f.key_eq("payload") {
+                    if (seen & 1u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in envelope: payload", offset: f.value.offset() }
+                    }
+                    seen = seen | 1u64
+                    let v = read_str_fast(f.value, raw)?
+                    payload = .Some(move v)
+                } else if f.key_eq("policy") {
+                    if (seen & 2u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in envelope: policy", offset: f.value.offset() }
+                    }
+                    seen = seen | 2u64
+                    let pk = try {
+                        f.value.kind()?
+                    } catch {
+                        b => {
+                            fail map_json_bad(b, raw)
+                        }
+                    }
+                    match pk {
+                        .Null => {
+                            if require_policy {
+                                fail ScrubError.InvalidInput { detail: "policy-check requires non-null policy object" }
+                            }
+                        },
+                        .Object => {
+                            let p_cur = f.value
+                            pol = decode_policy_cursor(mut p_cur, raw)?
+                            has_policy = true
+                        },
+                        _ => {
+                            fail ScrubError.InvalidJson {
+                                detail: "envelope.policy must be an object or null",
+                                offset: f.value.offset(),
+                            }
+                        },
+                    }
+                } else if f.key_eq("source_tag") {
+                    if (seen & 4u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in envelope: source_tag", offset: f.value.offset() }
+                    }
+                    seen = seen | 4u64
+                    let sk = try {
+                        f.value.kind()?
+                    } catch {
+                        b => {
+                            fail map_json_bad(b, raw)
+                        }
+                    }
+                    match sk {
+                        .Null => {},
+                        .Str => {
+                            source_tag = read_str_fast(f.value, raw)?
+                        },
+                        _ => {
+                            fail ScrubError.InvalidJson {
+                                detail: "envelope.source_tag must be a string or null",
+                                offset: f.value.offset(),
+                            }
+                        },
+                    }
+                } else if f.key_eq("strict_json") {
+                    if (seen & 8u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in envelope: strict_json", offset: f.value.offset() }
+                    }
+                    seen = seen | 8u64
+                    let bk = try {
+                        f.value.kind()?
+                    } catch {
+                        b => {
+                            fail map_json_bad(b, raw)
+                        }
+                    }
+                    match bk {
+                        .Null => {},
+                        .Bool => {
+                            let bval = try {
+                                f.value.as_bool()?
+                            } catch {
+                                b => {
+                                    fail map_json_bad(b, raw)
+                                }
+                            }
+                            strict_override = .Some(bval)
+                        },
+                        _ => {
+                            fail ScrubError.InvalidJson {
+                                detail: "envelope.strict_json must be a boolean or null",
+                                offset: f.value.offset(),
+                            }
+                        },
+                    }
+                } else {
+                    let key_s = try { f.key_str()? } catch { b => { fail map_json_bad(b, raw) } }
+                    fail ScrubError.InvalidJson {
+                        detail: "unknown field in envelope: ${key_s}",
+                        offset: f.value.offset(),
+                    }
+                }
+            },
+            .None => break,
+        }
+    }
+
+    if !cur.at_end() {
+        fail ScrubError.InvalidJson {
+            detail: "trailing tokens after JSON document",
+            offset: cur.offset(),
+        }
+    }
+
+    if require_policy && !has_policy {
+        fail ScrubError.InvalidInput { detail: "policy-check requires a policy object" }
+    }
+
+    match strict_override {
+        .Some(ov) => pol.strict_json = ov,
+        .None => {},
+    }
+
+    let pay = match payload {
+        .Some(s) => move s,
+        .None => {
+            fail ScrubError.InvalidInput { detail: "envelope missing required 'payload' string field" }
+        },
+    }
+
+    if pay.len() > pol.max_bytes {
+        fail ScrubError.PayloadTooLarge { size: pay.len(), limit: pol.max_bytes }
+    }
+
+    DecodedEnvelope {
+        payload: move pay,
+        policy: move pol,
+        has_policy: has_policy,
+        source_tag: move source_tag,
+    }
+}
+
+pub fn decode_session_request_bytes(raw: [u8]) -> DecodedSessionRequest fails { ScrubError } {
+    if raw.len() > MAX_SESSION_LINE_BYTES {
+        fail ScrubError.PayloadTooLarge { size: raw.len(), limit: MAX_SESSION_LINE_BYTES }
+    }
+    if raw.len() == 0u64 {
+        fail ScrubError.InvalidJson { detail: "empty JSON input", offset: 0u64 }
+    }
+    let cur = std.json.Cursor.new(raw)
+    let k = try {
+        cur.kind()?
+    } catch {
+        b => {
+            fail map_json_bad(b, raw)
+        }
+    }
+    match k {
+        .Object => {},
+        _ => {
+            fail ScrubError.InvalidJson {
+                detail: "session request must be a JSON object",
+                offset: cur.offset(),
+            }
+        },
+    }
+
+    let op: Option<str> = .None
+    let payload: Option<str> = .None
+    let pol = default_policy()
+    let has_policy = false
+    let source_tag = "session"
+    let strict_override: Option<bool> = .None
+    let id_kind = SESSION_ID_NONE
+    let id_str = ""
+    let id_i64: i64 = 0i64
+    let seen: u64 = 0u64
+
+    loop {
+        let field_opt = try {
+            cur.next_field()?
+        } catch {
+            b => {
+                fail map_json_bad(b, raw)
+            }
+        }
+        match field_opt {
+            .Some(f) => {
+                if f.key_eq("op") {
+                    if (seen & 1u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in session request: op", offset: f.value.offset() }
+                    }
+                    seen = seen | 1u64
+                    let v = read_str_fast(f.value, raw)?
+                    op = .Some(move v)
+                } else if f.key_eq("payload") {
+                    if (seen & 2u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in session request: payload", offset: f.value.offset() }
+                    }
+                    seen = seen | 2u64
+                    let v = read_str_fast(f.value, raw)?
+                    payload = .Some(move v)
+                } else if f.key_eq("policy") {
+                    if (seen & 4u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in session request: policy", offset: f.value.offset() }
+                    }
+                    seen = seen | 4u64
+                    let pk = try {
+                        f.value.kind()?
+                    } catch {
+                        b => {
+                            fail map_json_bad(b, raw)
+                        }
+                    }
+                    match pk {
+                        .Null => {},
+                        .Object => {
+                            let p_cur = f.value
+                            pol = decode_policy_cursor(mut p_cur, raw)?
+                            has_policy = true
+                        },
+                        _ => {
+                            fail ScrubError.InvalidJson {
+                                detail: "session.policy must be an object or null",
+                                offset: f.value.offset(),
+                            }
+                        },
+                    }
+                } else if f.key_eq("source_tag") {
+                    if (seen & 8u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in session request: source_tag", offset: f.value.offset() }
+                    }
+                    seen = seen | 8u64
+                    let sk = try {
+                        f.value.kind()?
+                    } catch {
+                        b => {
+                            fail map_json_bad(b, raw)
+                        }
+                    }
+                    match sk {
+                        .Null => {},
+                        .Str => {
+                            source_tag = read_str_fast(f.value, raw)?
+                        },
+                        _ => {
+                            fail ScrubError.InvalidJson {
+                                detail: "session.source_tag must be a string or null",
+                                offset: f.value.offset(),
+                            }
+                        },
+                    }
+                } else if f.key_eq("strict_json") {
+                    if (seen & 16u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in session request: strict_json", offset: f.value.offset() }
+                    }
+                    seen = seen | 16u64
+                    let bk = try {
+                        f.value.kind()?
+                    } catch {
+                        b => {
+                            fail map_json_bad(b, raw)
+                        }
+                    }
+                    match bk {
+                        .Null => {},
+                        .Bool => {
+                            let bval = try {
+                                f.value.as_bool()?
+                            } catch {
+                                b => {
+                                    fail map_json_bad(b, raw)
+                                }
+                            }
+                            strict_override = .Some(bval)
+                        },
+                        _ => {
+                            fail ScrubError.InvalidJson {
+                                detail: "session.strict_json must be a boolean or null",
+                                offset: f.value.offset(),
+                            }
+                        },
+                    }
+                } else if f.key_eq("id") {
+                    if (seen & 32u64) != 0u64 {
+                        fail ScrubError.InvalidJson { detail: "duplicate JSON key in session request: id", offset: f.value.offset() }
+                    }
+                    seen = seen | 32u64
+                    let ik = try {
+                        f.value.kind()?
+                    } catch {
+                        b => {
+                            fail map_json_bad(b, raw)
+                        }
+                    }
+                    match ik {
+                        .Null => {
+                            id_kind = SESSION_ID_NULL
+                        },
+                        .Str => {
+                            id_str = read_str_fast(f.value, raw)?
+                            id_kind = SESSION_ID_STR
+                        },
+                        .Number => {
+                            id_i64 = try {
+                                f.value.as_i64()?
+                            } catch {
+                                b => {
+                                    fail map_json_bad(b, raw)
+                                }
+                            }
+                            id_kind = SESSION_ID_INT
+                        },
+                        _ => {
+                            fail ScrubError.InvalidJson {
+                                detail: "session.id must be a string, integer, or null",
+                                offset: f.value.offset(),
+                            }
+                        },
+                    }
+                } else {
+                    let key_s = try { f.key_str()? } catch { b => { fail map_json_bad(b, raw) } }
+                    fail ScrubError.InvalidJson {
+                        detail: "unknown field in session request: ${key_s}",
+                        offset: f.value.offset(),
+                    }
+                }
+            },
+            .None => break,
+        }
+    }
+
+    if !cur.at_end() {
+        fail ScrubError.InvalidJson {
+            detail: "trailing tokens after JSON document",
+            offset: cur.offset(),
+        }
+    }
+
+    let op_s = match op {
+        .Some(s) => move s,
+        .None => {
+            fail ScrubError.InvalidInput { detail: "session request missing required 'op' field" }
+        },
+    }
+
+    if op_s != "ping" && op_s != "scrub" && op_s != "scan" && op_s != "policy-check" {
+        fail ScrubError.InvalidInput { detail: "unknown session op: ${op_s}" }
+    }
+
+    if op_s == "policy-check" && !has_policy {
+        fail ScrubError.InvalidInput { detail: "policy-check session op requires non-null policy object" }
+    }
+
+    match strict_override {
+        .Some(ov) => pol.strict_json = ov,
+        .None => {},
+    }
+
+    let (has_pay, pay_s) = match payload {
+        .Some(s) => (true, move s),
+        .None => (false, ""),
+    }
+
+    if op_s != "ping" {
+        if !has_pay {
+            fail ScrubError.InvalidInput { detail: "session request missing required 'payload' string field" }
+        }
+        if pay_s.len() > pol.max_bytes {
+            fail ScrubError.PayloadTooLarge { size: pay_s.len(), limit: pol.max_bytes }
+        }
+    }
+
+    DecodedSessionRequest {
+        op: move op_s,
+        payload: move pay_s,
+        has_payload: has_pay,
+        policy: move pol,
+        has_policy: has_policy,
+        source_tag: move source_tag,
+        id_kind: id_kind,
+        id_str: move id_str,
+        id_i64: id_i64,
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv enum StructFail {
+    Depth { offset: u64 },
+    DupKey { offset: u64 },
+    Invalid { offset: u64 },
+}
+
+priv fn validate_payload_cursor(mut cur: std.json.Cursor, depth: u64, max_depth: u64) fails { StructFail } {
+    if depth > max_depth {
+        fail StructFail.Depth { offset: cur.offset() }
+    }
+    let k = try {
+        cur.kind()?
+    } catch {
+        b => {
+            fail StructFail.Invalid { offset: b.offset() }
+        }
+    }
+    match k {
+        .Null | .Bool | .Number | .Str => {
+            try {
+                cur.skip_value()?
+            } catch {
+                b => {
+                    fail StructFail.Invalid { offset: b.offset() }
+                }
+            }
+        },
+        .Array => {
+            if depth >= max_depth {
+                fail StructFail.Depth { offset: cur.offset() }
+            }
+            loop {
+                let elem_opt = try {
+                    cur.next_elem()?
+                } catch {
+                    b => {
+                        fail StructFail.Invalid { offset: b.offset() }
+                    }
+                }
+                match elem_opt {
+                    .Some(elem) => {
+                        let e_cur = elem
+                        validate_payload_cursor(mut e_cur, depth + 1u64, max_depth)?
+                    },
+                    .None => break,
+                }
+            }
+        },
+        .Object => {
+            if depth >= max_depth {
+                fail StructFail.Depth { offset: cur.offset() }
+            }
+            let first_key: Option<str> = .None
+            let keys: Vec<str> = Vec.new()
+            loop {
+                let field_opt = try {
+                    cur.next_field()?
+                } catch {
+                    b => {
+                        fail StructFail.Invalid { offset: b.offset() }
+                    }
+                }
+                match field_opt {
+                    .Some(f) => {
+                        let key_s = try {
+                            f.key_str()?
+                        } catch {
+                            b => {
+                                fail StructFail.Invalid { offset: b.offset() }
+                            }
+                        }
+                        let is_dup = check_dup_key(mut first_key, mut keys, move key_s)
+                        if is_dup {
+                            fail StructFail.DupKey { offset: f.value.offset() }
+                        }
+                        let v_cur = f.value
+                        validate_payload_cursor(mut v_cur, depth + 1u64, max_depth)?
+                    },
+                    .None => break,
+                }
+            }
+            match has_dup_in_sorted_keys(mut keys) {
+                .Some(_) => {
+                    fail StructFail.DupKey { offset: cur.offset() }
+                },
+                .None => {},
+            }
+        },
+    }
+}
+
+priv fn compute_line_col_slice(raw: [u8], target_byte: u64) -> (u64, u64) {
+    let limit = if target_byte < raw.len() { target_byte } else { raw.len() }
+    let line: u64 = 1u64
+    let col: u64 = 1u64
+    for i in 0u64..limit {
+        if raw[i] == 10u8 {
+            line = line + 1u64
+            col = 1u64
+        } else {
+            col = col + 1u64
+        }
+    }
+    (line, col)
+}
+
+pub fn check_strict_json_bytes(raw: [u8], max_depth: u64) -> Vec<Finding> {
+    let out: Vec<Finding> = Vec.new()
+    if raw.len() == 0u64 {
+        out.push(Finding {
+            rule_id: "STRUCT_JSON_INVALID",
+            category: "structure",
+            severity: "critical",
+            start_byte: 0u64,
+            end_byte: 0u64,
+            line: 1u64,
+            col: 1u64,
+            replacement: "",
+            message: "strict JSON payload is empty",
+        })
+        return out
+    }
+
+    let single_ok = try {
+        let probe = std.json.Cursor.new(raw)
+        let has_doc = match probe.next_doc()? {
+            .Some(_) => true,
+            .None => false,
+        }
+        if !has_doc {
+            out.push(Finding {
+                rule_id: "STRUCT_JSON_INVALID",
+                category: "structure",
+                severity: "critical",
+                start_byte: 0u64,
+                end_byte: 0u64,
+                line: 1u64,
+                col: 1u64,
+                replacement: "",
+                message: "strict JSON payload contains no document",
+            })
+            false
+        } else if !probe.at_end() {
+            let off = probe.offset()
+            let (ln, cl) = compute_line_col_slice(raw, off)
+            out.push(Finding {
+                rule_id: "STRUCT_JSON_INVALID",
+                category: "structure",
+                severity: "critical",
+                start_byte: off,
+                end_byte: raw.len(),
+                line: ln,
+                col: cl,
+                replacement: "",
+                message: "trailing tokens after JSON document",
+            })
+            false
+        } else {
+            true
+        }
+    } catch {
+        b => {
+            let off = b.offset()
+            let (ln, cl) = compute_line_col_slice(raw, off)
+            out.push(Finding {
+                rule_id: "STRUCT_JSON_INVALID",
+                category: "structure",
+                severity: "critical",
+                start_byte: off,
+                end_byte: if off < raw.len() { off + 1u64 } else { raw.len() },
+                line: ln,
+                col: cl,
+                replacement: "",
+                message: "invalid RFC 8259 JSON payload",
+            })
+            false
+        }
+    }
+
+    if !single_ok {
+        return out
+    }
+
+    let root = std.json.Cursor.new(raw)
+    try {
+        validate_payload_cursor(mut root, 0u64, max_depth)?
+    } catch {
+        StructFail.Depth { offset } => {
+            let (ln, cl) = compute_line_col_slice(raw, offset)
+            out.push(Finding {
+                rule_id: "STRUCT_JSON_DEPTH",
+                category: "structure",
+                severity: "critical",
+                start_byte: offset,
+                end_byte: if offset < raw.len() { offset + 1u64 } else { raw.len() },
+                line: ln,
+                col: cl,
+                replacement: "",
+                message: "JSON nesting depth exceeds policy max_json_depth",
+            })
+        },
+        StructFail.DupKey { offset } => {
+            let (ln, cl) = compute_line_col_slice(raw, offset)
+            out.push(Finding {
+                rule_id: "STRUCT_JSON_DUPLICATE_KEY",
+                category: "structure",
+                severity: "critical",
+                start_byte: offset,
+                end_byte: if offset < raw.len() { offset + 1u64 } else { raw.len() },
+                line: ln,
+                col: cl,
+                replacement: "",
+                message: "duplicate JSON object key rejected",
+            })
+        },
+        StructFail.Invalid { offset } => {
+            let (ln, cl) = compute_line_col_slice(raw, offset)
+            out.push(Finding {
+                rule_id: "STRUCT_JSON_INVALID",
+                category: "structure",
+                severity: "critical",
+                start_byte: offset,
+                end_byte: if offset < raw.len() { offset + 1u64 } else { raw.len() },
+                line: ln,
+                col: cl,
+                replacement: "",
+                message: "invalid RFC 8259 JSON payload",
+            })
+        },
+    }
+
+    out
+}
+
+pub fn check_strict_json_payload(clean_a: str, max_depth: u64) -> Vec<Finding> {
+    let raw_vec = std.bytes.of_str(clean_a)
+    check_strict_json_bytes(raw_vec.view_of(), max_depth)
+}

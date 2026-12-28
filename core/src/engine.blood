@@ -1,0 +1,274 @@
+namespace core
+
+pub fn run_scrub_with_policy_scratch(
+    move raw: str,
+    policy: ScrubPolicy,
+    mode: ScrubMode,
+    source_tag: str,
+    receipt_id: u64,
+    mut scratch: ScrubScratch,
+) -> ScrubReport fails { ScrubError } {
+    let payload = ingest_untrusted(receipt_id, move raw, source_tag)
+    let permit = issue_permit(receipt_id, policy, mode)
+    let (scrubbed, completed_permit) = scrub_with_permit_scratch(move payload, move permit, mut scratch)?
+    emit_for_model(move scrubbed, move completed_permit)?
+}
+
+pub fn run_scrub_with_policy(
+    move raw: str,
+    policy: ScrubPolicy,
+    mode: ScrubMode,
+    source_tag: str,
+    receipt_id: u64,
+) -> ScrubReport fails { ScrubError } {
+    let scratch = ScrubScratch.new()
+    run_scrub_with_policy_scratch(move raw, policy, mode, source_tag, receipt_id, mut scratch)?
+}
+
+pub fn run_scrub_input(move raw: str, source_tag: str, receipt_id: u64) -> ScrubReport fails { ScrubError } {
+    run_scrub_with_policy(move raw, default_policy(), ScrubMode.Scrub, source_tag, receipt_id)?
+}
+
+pub fn run_scan_input(move raw: str, source_tag: str, receipt_id: u64) -> ScrubReport fails { ScrubError } {
+    run_scrub_with_policy(move raw, default_policy(), ScrubMode.Scan, source_tag, receipt_id)?
+}
+
+pub fn run_policy_check_input(
+    move raw: str,
+    policy: ScrubPolicy,
+    source_tag: str,
+    receipt_id: u64,
+) -> ScrubReport fails { ScrubError } {
+    run_scrub_with_policy(move raw, policy, ScrubMode.PolicyCheck, source_tag, receipt_id)?
+}
+
+pub fn run_envelope_bytes(
+    raw: [u8],
+    mode: ScrubMode,
+    receipt_id: u64,
+) -> ScrubReport fails { ScrubError } {
+    let require_policy = match mode {
+        ScrubMode.PolicyCheck => true,
+        ScrubMode.Scrub | ScrubMode.Scan => false,
+    }
+    let env = decode_envelope_bytes(raw, require_policy)?
+    run_scrub_with_policy(move env.payload, env.policy, mode, env.source_tag, receipt_id)?
+}
+
+pub fn run_envelope_str(
+    raw: str,
+    mode: ScrubMode,
+    receipt_id: u64,
+) -> ScrubReport fails { ScrubError } {
+    if raw.len() > MAX_SESSION_LINE_BYTES {
+        fail ScrubError.PayloadTooLarge { size: raw.len(), limit: MAX_SESSION_LINE_BYTES }
+    }
+    let v = std.bytes.of_str(raw)
+    run_envelope_bytes(v.view_of(), mode, receipt_id)?
+}
+
+pub fn verify_receipt_integrity(receipt: ScrubReceipt) -> bool {
+    let expected = seal_receipt_tag(
+        receipt.receipt_id,
+        receipt.policy_id,
+        receipt.decision,
+        receipt.input_bytes,
+        receipt.input_digest,
+        receipt.output_bytes,
+        receipt.output_digest,
+        receipt.secret_count,
+        receipt.pii_count,
+        receipt.unicode_count,
+        receipt.injection_count,
+        receipt.structure_count,
+        receipt.findings,
+    )
+    receipt.receipt_tag == expected
+}
+
+pub fn encode_report_json_into(report: ScrubReport, mut buf: std.bytes.Bytes) {
+    buf.push_str("{\"schema_version\":")
+    std.json.push_str(mut buf, report.schema_version)
+    buf.push_str(",\"ok\":")
+    buf.push_str(if report.ok { "true" } else { "false" })
+    buf.push_str(",\"exit_code\":")
+    buf.push_u64(report.exit_code.to_u64())
+    buf.push_str(",\"mode\":")
+    std.json.push_str(mut buf, report.mode)
+    buf.push_str(",\"decision\":")
+    std.json.push_str(mut buf, report.decision)
+    buf.push_str(",\"scrubbed_text\":")
+    match report.scrubbed_text {
+        .Some(txt) => std.json.push_str(mut buf, txt),
+        .None => buf.push_str("null"),
+    }
+    let rec = report.receipt
+    buf.push_str(",\"receipt\":{\"schema_version\":")
+    std.json.push_str(mut buf, rec.schema_version)
+    buf.push_str(",\"receipt_id\":")
+    buf.push_u64(rec.receipt_id)
+    buf.push_str(",\"policy_id\":")
+    std.json.push_str(mut buf, rec.policy_id)
+    buf.push_str(",\"decision\":")
+    std.json.push_str(mut buf, rec.decision)
+    buf.push_str(",\"digest_alg\":")
+    std.json.push_str(mut buf, rec.digest_alg)
+    buf.push_str(",\"input_digest\":")
+    std.json.push_str(mut buf, rec.input_digest)
+    buf.push_str(",\"output_digest\":")
+    std.json.push_str(mut buf, rec.output_digest)
+    buf.push_str(",\"receipt_tag\":")
+    std.json.push_str(mut buf, rec.receipt_tag)
+    buf.push_str(",\"input_bytes\":")
+    buf.push_u64(rec.input_bytes)
+    buf.push_str(",\"output_bytes\":")
+    buf.push_u64(rec.output_bytes)
+    buf.push_str(",\"secret_count\":")
+    buf.push_u64(rec.secret_count)
+    buf.push_str(",\"pii_count\":")
+    buf.push_u64(rec.pii_count)
+    buf.push_str(",\"unicode_count\":")
+    buf.push_u64(rec.unicode_count)
+    buf.push_str(",\"injection_count\":")
+    buf.push_u64(rec.injection_count)
+    buf.push_str(",\"structure_count\":")
+    buf.push_u64(rec.structure_count)
+    buf.push_str(",\"findings\":[")
+    let flen = rec.findings.len()
+    for i in 0u64..flen {
+        if i > 0u64 {
+            buf.push_byte(44u8)
+        }
+        let f = rec.findings[i]
+        buf.push_str("{\"rule_id\":")
+        std.json.push_str(mut buf, f.rule_id)
+        buf.push_str(",\"category\":")
+        std.json.push_str(mut buf, f.category)
+        buf.push_str(",\"severity\":")
+        std.json.push_str(mut buf, f.severity)
+        buf.push_str(",\"start_byte\":")
+        buf.push_u64(f.start_byte)
+        buf.push_str(",\"end_byte\":")
+        buf.push_u64(f.end_byte)
+        buf.push_str(",\"line\":")
+        buf.push_u64(f.line)
+        buf.push_str(",\"col\":")
+        buf.push_u64(f.col)
+        buf.push_str(",\"replacement\":")
+        std.json.push_str(mut buf, f.replacement)
+        buf.push_str(",\"message\":")
+        std.json.push_str(mut buf, f.message)
+        buf.push_byte(125u8)
+    }
+    buf.push_str("]}}")
+}
+
+pub fn encode_report_json(report: ScrubReport) -> str {
+    let buf = std.bytes.Bytes.with_capacity(512u64)
+    encode_report_json_into(report, mut buf)
+    buf.into_str_lossy()
+}
+
+pub fn encode_error_json_into(err: ScrubError, mut buf: std.bytes.Bytes) {
+    buf.push_str("{\"schema_version\":")
+    std.json.push_str(mut buf, SCHEMA_VERSION)
+    buf.push_str(",\"ok\":false,\"exit_code\":")
+    buf.push_u64(err.exit_code().to_u64())
+    buf.push_str(",\"error\":")
+    std.json.push_str(mut buf, err.code())
+    buf.push_str(",\"message\":")
+    std.json.push_str(mut buf, err.message())
+    match err.offset() {
+        .Some(off) => {
+            buf.push_str(",\"offset\":")
+            buf.push_u64(off)
+        },
+        .None => {},
+    }
+    buf.push_str("}")
+}
+
+pub fn encode_error_json(err: ScrubError) -> str {
+    let buf = std.bytes.Bytes.with_capacity(256u64)
+    encode_error_json_into(err, mut buf)
+    buf.into_str_lossy()
+}
+
+pub fn encode_ping_json_into(mut buf: std.bytes.Bytes) {
+    buf.push_str("{\"schema_version\":")
+    std.json.push_str(mut buf, SCHEMA_VERSION)
+    buf.push_str(",\"ok\":true,\"exit_code\":0,\"op\":\"ping\",\"version\":")
+    std.json.push_str(mut buf, CORE_VERSION)
+    buf.push_str("}")
+}
+
+pub fn encode_ping_json() -> str {
+    let buf = std.bytes.Bytes.with_capacity(128u64)
+    encode_ping_json_into(mut buf)
+    buf.into_str_lossy()
+}
+
+pub fn process_session_request_into(
+    raw: [u8],
+    receipt_id: u64,
+    mut scratch: ScrubScratch,
+    mut out_buf: std.bytes.Bytes,
+) -> u8 {
+    out_buf.clear()
+    let req = try {
+        decode_session_request_bytes(raw)?
+    } catch {
+        err => {
+            encode_error_json_into(err, mut out_buf)
+            return err.exit_code()
+        },
+    }
+
+    if req.op == "ping" {
+        encode_ping_json_into(mut out_buf)
+        return 0u8
+    }
+
+    let mode = if req.op == "scrub" {
+        ScrubMode.Scrub
+    } else if req.op == "scan" {
+        ScrubMode.Scan
+    } else {
+        ScrubMode.PolicyCheck
+    }
+
+    let rep = try {
+        run_scrub_with_policy_scratch(
+            move req.payload,
+            req.policy,
+            mode,
+            req.source_tag,
+            receipt_id,
+            mut scratch,
+        )?
+    } catch {
+        err => {
+            encode_error_json_into(err, mut out_buf)
+            return err.exit_code()
+        },
+    }
+
+    let ec = rep.exit_code
+    encode_report_json_into(rep, mut out_buf)
+    ec
+}
+
+pub fn process_session_request_bytes_scratch(
+    raw: [u8],
+    receipt_id: u64,
+    mut scratch: ScrubScratch,
+) -> (u8, str) {
+    let buf = std.bytes.Bytes.with_capacity(512u64)
+    let ec = process_session_request_into(raw, receipt_id, mut scratch, mut buf)
+    (ec, buf.into_str_lossy())
+}
+
+pub fn process_session_request_bytes(raw: [u8], receipt_id: u64) -> (u8, str) {
+    let scratch = ScrubScratch.new()
+    process_session_request_bytes_scratch(raw, receipt_id, mut scratch)
+}

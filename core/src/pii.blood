@@ -1,0 +1,534 @@
+namespace core
+
+priv fn is_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn is_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_hex(b: u8) -> bool {
+    is_digit(b) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+}
+
+priv fn is_word_b(b: u8) -> bool {
+    is_alpha(b) || is_digit(b) || b == 95u8
+}
+
+priv fn is_email_local(b: u8) -> bool {
+    is_alpha(b) || is_digit(b) || b == 46u8 || b == 95u8 || b == 43u8 || b == 45u8
+}
+
+priv fn is_email_domain_char(b: u8) -> bool {
+    is_alpha(b) || is_digit(b) || b == 45u8
+}
+
+priv fn is_phone_left_bad(b: u8) -> bool {
+    is_word_b(b) || b == 46u8 || b == 47u8 || b == 45u8
+}
+
+priv fn is_phone_right_bad_e164(b: u8) -> bool {
+    is_word_b(b) || b == 45u8
+}
+
+priv fn is_phone_right_bad_nanp(b: u8) -> bool {
+    is_word_b(b) || b == 46u8 || b == 47u8 || b == 45u8
+}
+
+priv fn make_pii_edit(s: u64, rule_id: str, severity: str, e: u64, msg: str, replacement: str) -> TextEdit {
+    TextEdit {
+        start_byte: s,
+        end_byte: e,
+        line: 1u64,
+        col: 1u64,
+        rule_id: rule_id.clone(),
+        category: "pii",
+        severity: severity.clone(),
+        replacement: replacement.clone(),
+        message: msg.clone(),
+    }
+}
+
+priv fn parse_3_digits(data: [u8], at: u64) -> u64 {
+    ((data[at] - 48u8).to_u64() * 100u64)
+        + ((data[at + 1u64] - 48u8).to_u64() * 10u64)
+        + (data[at + 2u64] - 48u8).to_u64()
+}
+
+priv fn parse_2_digits(data: [u8], at: u64) -> u64 {
+    ((data[at] - 48u8).to_u64() * 10u64) + (data[at + 1u64] - 48u8).to_u64()
+}
+
+priv fn parse_4_digits(data: [u8], at: u64) -> u64 {
+    ((data[at] - 48u8).to_u64() * 1000u64)
+        + ((data[at + 1u64] - 48u8).to_u64() * 100u64)
+        + ((data[at + 2u64] - 48u8).to_u64() * 10u64)
+        + (data[at + 3u64] - 48u8).to_u64()
+}
+
+priv fn is_valid_ssn_at(data: [u8], i: u64, n: u64) -> bool {
+    if i + 11u64 > n {
+        return false
+    }
+    if i > 0u64 && (is_digit(data[i - 1u64]) || data[i - 1u64] == 45u8) {
+        return false
+    }
+    if i + 11u64 < n && (is_digit(data[i + 11u64]) || data[i + 11u64] == 45u8) {
+        return false
+    }
+    if data[i + 3u64] != 45u8 || data[i + 6u64] != 45u8 {
+        return false
+    }
+    if !is_digit(data[i]) || !is_digit(data[i + 1u64]) || !is_digit(data[i + 2u64])
+        || !is_digit(data[i + 4u64]) || !is_digit(data[i + 5u64])
+        || !is_digit(data[i + 7u64]) || !is_digit(data[i + 8u64])
+        || !is_digit(data[i + 9u64]) || !is_digit(data[i + 10u64])
+    {
+        return false
+    }
+    let area = parse_3_digits(data, i)
+    let grp = parse_2_digits(data, i + 4u64)
+    let ser = parse_4_digits(data, i + 7u64)
+    if area == 0u64 || area == 666u64 || area >= 900u64 {
+        return false
+    }
+    if grp == 0u64 || ser == 0u64 {
+        return false
+    }
+    true
+}
+
+priv fn luhn_check(digits: Vec<u8>) -> bool {
+    let len = digits.len()
+    if len < 13u64 || len > 19u64 {
+        return false
+    }
+    let first = digits[0]
+    let all_same = true
+    let sum: u64 = 0u64
+    let dbl = false
+    let idx = len
+    while idx > 0u64 {
+        idx = idx - 1u64
+        let d = digits[idx]
+        if d != first {
+            all_same = false
+        }
+        let val = d.to_u64()
+        if dbl {
+            let v2 = val * 2u64
+            sum = sum + (if v2 > 9u64 { v2 - 9u64 } else { v2 })
+        } else {
+            sum = sum + val
+        }
+        dbl = !dbl
+    }
+    if all_same {
+        return false
+    }
+    (sum % 10u64) == 0u64
+}
+
+priv fn try_match_cc_at(data: [u8], i: u64, n: u64, mut digits: Vec<u8>) -> Option<u64> {
+    if !is_digit(data[i]) {
+        return .None
+    }
+    if i > 0u64 {
+        let prev = data[i - 1u64]
+        if is_hex(prev) {
+            return .None
+        }
+        if prev == 45u8 && i >= 2u64 && is_hex(data[i - 2u64]) {
+            return .None
+        }
+    }
+
+    digits.clear()
+    digits.push(data[i] - 48u8)
+    let pos = i + 1u64
+    let sep: u8 = 0u8
+
+    while pos < n {
+        let c = data[pos]
+        if is_digit(c) {
+            if digits.len() >= 19u64 {
+                // Overlong digit run: cannot be a 13..19 digit card
+                return .None
+            }
+            digits.push(c - 48u8)
+            pos = pos + 1u64
+        } else if (c == 32u8 || c == 45u8) && pos + 1u64 < n && is_digit(data[pos + 1u64]) {
+            if sep == 0u8 {
+                sep = c
+            } else if sep != c {
+                // Mixed separators -> reject
+                return .None
+            }
+            pos = pos + 1u64
+        } else {
+            break
+        }
+    }
+
+    if digits.len() < 13u64 || digits.len() > 19u64 {
+        return .None
+    }
+    if pos < n {
+        let next = data[pos]
+        if is_hex(next) {
+            return .None
+        }
+        if next == 45u8 && pos + 1u64 < n && is_hex(data[pos + 1u64]) {
+            return .None
+        }
+    }
+
+    if !luhn_check(digits) {
+        return .None
+    }
+    .Some(pos)
+}
+
+priv fn try_match_email_at(data: [u8], at_pos: u64, n: u64, min_start: u64) -> Option<(u64, u64)> {
+    // Scan left from '@' to find <local>
+    if at_pos == 0u64 || at_pos <= min_start {
+        return .None
+    }
+    let lstart = at_pos
+    while lstart > min_start && is_email_local(data[lstart - 1u64]) {
+        lstart = lstart - 1u64
+    }
+    let local_len = at_pos - lstart
+    if local_len == 0u64 || local_len > 64u64 {
+        return .None
+    }
+    if data[lstart] == 46u8 || data[at_pos - 1u64] == 46u8 {
+        return .None
+    }
+    if lstart > 0u64 && is_word_b(data[lstart - 1u64]) {
+        return .None
+    }
+
+    // Scan right from '@' for <domain>.<tld>
+    let pos = at_pos + 1u64
+    let label_count: u64 = 0u64
+    let last_label_start = pos
+    let last_label_end = pos
+
+    loop {
+        let lbl_s = pos
+        while pos < n && is_email_domain_char(data[pos]) {
+            pos = pos + 1u64
+        }
+        if pos == lbl_s {
+            return .None
+        }
+        // Reject leading or trailing '-' on domain label
+        if data[lbl_s] == 45u8 || data[pos - 1u64] == 45u8 {
+            return .None
+        }
+        label_count = label_count + 1u64
+        last_label_start = lbl_s
+        last_label_end = pos
+        if pos < n && data[pos] == 46u8 && pos + 1u64 < n && is_email_domain_char(data[pos + 1u64]) {
+            pos = pos + 1u64
+        } else {
+            break
+        }
+    }
+
+    if label_count < 2u64 {
+        return .None
+    }
+    let tld_len = last_label_end - last_label_start
+    if tld_len < 2u64 || tld_len > 24u64 {
+        return .None
+    }
+    for ti in last_label_start..last_label_end {
+        if !is_alpha(data[ti]) {
+            return .None
+        }
+    }
+    if last_label_end < n && is_word_b(data[last_label_end]) {
+        return .None
+    }
+    .Some((lstart, last_label_end))
+}
+
+priv fn is_nanp_sep(b: u8) -> bool {
+    b == 45u8 || b == 46u8 || b == 32u8
+}
+
+priv fn is_nanp_lead_digit(b: u8) -> bool {
+    b >= 50u8 && b <= 57u8
+}
+
+priv fn try_match_phone_at(data: [u8], i: u64, n: u64) -> Option<u64> {
+    if i > 0u64 && is_phone_left_bad(data[i - 1u64]) {
+        return .None
+    }
+
+    let b = data[i]
+
+    // Case 1: starts with '+' -> either E.164 (+[1-9][0-9]{7,14}) or +1<sep>NANP
+    if b == 43u8 {
+        if i + 1u64 >= n {
+            return .None
+        }
+        // Check +1<sep>NANP first if data[i+1] == '1' and data[i+2] is sep
+        if data[i + 1u64] == 49u8 && i + 2u64 < n && is_nanp_sep(data[i + 2u64]) {
+            let lead_sep = data[i + 2u64]
+            let p = i + 3u64
+            if p < n && data[p] == 40u8 {
+                // +1<sep>(NXX)[ \t]*NXX<sep2>XXXX
+                if p + 5u64 <= n && is_nanp_lead_digit(data[p + 1u64]) && is_digit(data[p + 2u64]) && is_digit(data[p + 3u64]) && data[p + 4u64] == 41u8 {
+                    let q = p + 5u64
+                    while q < n && (data[q] == 32u8 || data[q] == 9u8) {
+                        q = q + 1u64
+                    }
+                    if q + 8u64 <= n
+                        && is_nanp_lead_digit(data[q])
+                        && is_digit(data[q + 1u64])
+                        && is_digit(data[q + 2u64])
+                        && is_nanp_sep(data[q + 3u64])
+                        && is_digit(data[q + 4u64])
+                        && is_digit(data[q + 5u64])
+                        && is_digit(data[q + 6u64])
+                        && is_digit(data[q + 7u64])
+                    {
+                        let end = q + 8u64
+                        if end == n || !is_phone_right_bad_nanp(data[end]) {
+                            return .Some(end)
+                        }
+                    }
+                }
+                return .None
+            }
+            // +1<sep>NXX<sep>NXX<sep>XXXX (uniform sep)
+            if p + 12u64 <= n
+                && is_nanp_lead_digit(data[p])
+                && is_digit(data[p + 1u64])
+                && is_digit(data[p + 2u64])
+                && data[p + 3u64] == lead_sep
+                && is_nanp_lead_digit(data[p + 4u64])
+                && is_digit(data[p + 5u64])
+                && is_digit(data[p + 6u64])
+                && data[p + 7u64] == lead_sep
+                && is_digit(data[p + 8u64])
+                && is_digit(data[p + 9u64])
+                && is_digit(data[p + 10u64])
+                && is_digit(data[p + 11u64])
+            {
+                let end = p + 12u64
+                if end == n || !is_phone_right_bad_nanp(data[end]) {
+                    return .Some(end)
+                }
+            }
+            return .None
+        }
+
+        // E.164: +[1-9][0-9]{7,14}
+        if data[i + 1u64] >= 49u8 && data[i + 1u64] <= 57u8 {
+            let p = i + 2u64
+            while p < n && is_digit(data[p]) {
+                p = p + 1u64
+            }
+            let total_digits = p - (i + 1u64)
+            if total_digits >= 8u64 && total_digits <= 15u64 {
+                if p == n || !is_phone_right_bad_e164(data[p]) {
+                    return .Some(p)
+                }
+            }
+        }
+        return .None
+    }
+
+    // Case 2: (NXX)[ \t]*NXX<sep>XXXX
+    if b == 40u8 {
+        if i + 5u64 <= n && is_nanp_lead_digit(data[i + 1u64]) && is_digit(data[i + 2u64]) && is_digit(data[i + 3u64]) && data[i + 4u64] == 41u8 {
+            let q = i + 5u64
+            while q < n && (data[q] == 32u8 || data[q] == 9u8) {
+                q = q + 1u64
+            }
+            if q + 8u64 <= n
+                && is_nanp_lead_digit(data[q])
+                && is_digit(data[q + 1u64])
+                && is_digit(data[q + 2u64])
+                && is_nanp_sep(data[q + 3u64])
+                && is_digit(data[q + 4u64])
+                && is_digit(data[q + 5u64])
+                && is_digit(data[q + 6u64])
+                && is_digit(data[q + 7u64])
+            {
+                let end = q + 8u64
+                if end == n || !is_phone_right_bad_nanp(data[end]) {
+                    return .Some(end)
+                }
+            }
+        }
+        return .None
+    }
+
+    // Case 3: NXX<sep>NXX<sep>XXXX (uniform sep)
+    if is_nanp_lead_digit(b) && i + 12u64 <= n {
+        let sep = data[i + 3u64]
+        if is_nanp_sep(sep)
+            && is_digit(data[i + 1u64])
+            && is_digit(data[i + 2u64])
+            && is_nanp_lead_digit(data[i + 4u64])
+            && is_digit(data[i + 5u64])
+            && is_digit(data[i + 6u64])
+            && data[i + 7u64] == sep
+            && is_digit(data[i + 8u64])
+            && is_digit(data[i + 9u64])
+            && is_digit(data[i + 10u64])
+            && is_digit(data[i + 11u64])
+        {
+            let end = i + 12u64
+            if end == n || !is_phone_right_bad_nanp(data[end]) {
+                return .Some(end)
+            }
+        }
+    }
+
+    .None
+}
+
+pub fn scan_pii_bytes_scratch(data: [u8], excluded: Vec<TextEdit>, mut cc_digits: Vec<u8>) -> Vec<TextEdit> {
+    let edits: Vec<TextEdit> = Vec.new()
+    let n = data.len()
+    if n < 6u64 {
+        return edits
+    }
+
+    let min_email_start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let b = data[i]
+        // Fast range skip: all PII triggers are in 40 ('(') .. 64 ('@'):
+        // '(', '+', '0'..'9', '@'
+        if b < 40u8 || b > 64u8 {
+            i = i + 1u64
+            continue
+        }
+
+        // 1. PII_EMAIL anchored at '@'
+        if b == 64u8 {
+            match try_match_email_at(data, i, n, min_email_start) {
+                .Some((es, ee)) => {
+                    if !overlaps_any_edit(excluded, es, ee) && !overlaps_any_edit(edits, es, ee) {
+                        edits.push(make_pii_edit(
+                            es,
+                            "PII_EMAIL",
+                            "medium",
+                            ee,
+                            "email address redacted",
+                            "[REDACTED:PII:EMAIL]",
+                        ))
+                        min_email_start = ee
+                        i = ee
+                        continue
+                    }
+                },
+                .None => {},
+            }
+            i = i + 1u64
+            continue
+        }
+
+        // 2 & 3 & 4 (digit branch): SSN, Credit Card, or NANP Phone
+        if b >= 48u8 && b <= 57u8 {
+            if is_valid_ssn_at(data, i, n) {
+                let ee = i + 11u64
+                if !overlaps_any_edit(excluded, i, ee) && !overlaps_any_edit(edits, i, ee) {
+                    edits.push(make_pii_edit(
+                        i,
+                        "PII_US_SSN",
+                        "high",
+                        ee,
+                        "US SSN pattern redacted",
+                        "[REDACTED:PII:US_SSN]",
+                    ))
+                    min_email_start = ee
+                    i = ee
+                    continue
+                }
+            }
+
+            match try_match_cc_at(data, i, n, mut cc_digits) {
+                .Some(ce) => {
+                    if !overlaps_any_edit(excluded, i, ce) && !overlaps_any_edit(edits, i, ce) {
+                        edits.push(make_pii_edit(
+                            i,
+                            "PII_CREDIT_CARD",
+                            "high",
+                            ce,
+                            "Luhn-valid payment card number redacted",
+                            "[REDACTED:PII:CREDIT_CARD]",
+                        ))
+                        min_email_start = ce
+                        i = ce
+                        continue
+                    }
+                },
+                .None => {},
+            }
+
+            if b >= 50u8 {
+                match try_match_phone_at(data, i, n) {
+                    .Some(pe) => {
+                        if !overlaps_any_edit(excluded, i, pe) && !overlaps_any_edit(edits, i, pe) {
+                            edits.push(make_pii_edit(
+                                i,
+                                "PII_PHONE",
+                                "medium",
+                                pe,
+                                "phone number redacted",
+                                "[REDACTED:PII:PHONE]",
+                            ))
+                            min_email_start = pe
+                            i = pe
+                            continue
+                        }
+                    },
+                    .None => {},
+                }
+            }
+            i = i + 1u64
+            continue
+        }
+
+        // 4 (non-digit branch): E.164 '+' or NANP '('
+        if b == 43u8 || b == 40u8 {
+            match try_match_phone_at(data, i, n) {
+                .Some(pe) => {
+                    if !overlaps_any_edit(excluded, i, pe) && !overlaps_any_edit(edits, i, pe) {
+                        edits.push(make_pii_edit(
+                            i,
+                            "PII_PHONE",
+                            "medium",
+                            pe,
+                            "phone number redacted",
+                            "[REDACTED:PII:PHONE]",
+                        ))
+                        min_email_start = pe
+                        i = pe
+                        continue
+                    }
+                },
+                .None => {},
+            }
+        }
+
+        i = i + 1u64
+    }
+
+    sort_edits_by_start(mut edits)
+    edits
+}
+
+pub fn scan_pii_bytes(data: [u8], excluded: Vec<TextEdit>) -> Vec<TextEdit> {
+    let cc_digits: Vec<u8> = Vec.with_capacity(20u64)
+    scan_pii_bytes_scratch(data, excluded, mut cc_digits)
+}

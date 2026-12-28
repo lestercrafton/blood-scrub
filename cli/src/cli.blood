@@ -1,0 +1,375 @@
+namespace cli
+
+pub const MAX_INPUT_BYTES: u64 = core.MAX_INPUT_BYTES
+pub const MAX_SESSION_LINE_BYTES: u64 = core.MAX_SESSION_LINE_BYTES
+pub const VERSION_STR: str = "blood-scrub 0.1.0 (blood 0.0.21, schema blood-scrub/v1)"
+
+priv fn is_all_ascii_ws(raw: [u8]) -> bool {
+    for i in 0u64..raw.len {
+        let b = raw[i]
+        if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn first_non_ws_is_lbrace(text: str) -> bool {
+    let n = text.len()
+    for i in 0u64..n {
+        let b = text.byte(i)
+        if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 {
+            return b == 123u8
+        }
+    }
+    false
+}
+
+priv fn write_out_buf_line(mut out_buf: std.bytes.Bytes) -> bool needs { std.sys.Stdio } {
+    out_buf.push_byte(10u8)
+    try {
+        std.sys.Stdio.write_out(out_buf.view_of())?
+        true
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("blood-scrub error: stdout write failed: $e")
+            false
+        }
+    }
+}
+
+priv fn write_str_line(text: str, mut out_buf: std.bytes.Bytes) -> bool needs { std.sys.Stdio } {
+    out_buf.clear()
+    out_buf.push_str(text)
+    write_out_buf_line(mut out_buf)
+}
+
+priv fn write_help(mut out_buf: std.bytes.Bytes) -> bool needs { std.sys.Stdio } {
+    out_buf.clear()
+    out_buf.push_str(VERSION_STR)
+    out_buf.push_str("\nUsage:\n")
+    out_buf.push_str("  blood-scrub scrub [--raw]         Scrub secrets, PII, Unicode smuggling, and injections from stdin\n")
+    out_buf.push_str("  blood-scrub scan [--raw]          Scan stdin without emitting scrubbed_text (exit 1 if redacted/blocked)\n")
+    out_buf.push_str("  blood-scrub policy-check [--raw]  Evaluate stdin envelope (requires policy unless --raw) against ScrubPolicy\n")
+    out_buf.push_str("  blood-scrub --session             Run persistent NDJSON session loop on stdin/stdout (4 MiB max line)\n")
+    out_buf.push_str("  blood-scrub --version | -V        Print version and exit 0\n")
+    out_buf.push_str("  blood-scrub --help | -h           Print this usage summary and exit 0\n")
+    out_buf.push_str("Exit codes: 0=allow (or redacted in scrub/policy-check), 1=blocked (or redacted in scan), 2=usage/input/JSON error")
+    write_out_buf_line(mut out_buf)
+}
+
+priv fn emit_cli_error(err: core.ScrubError, mut out_buf: std.bytes.Bytes) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("blood-scrub error: ${core.ScrubError.message(err)}")
+    out_buf.clear()
+    core.encode_error_json_into(err, mut out_buf)
+    let _ = write_out_buf_line(mut out_buf)
+    2u8
+}
+
+priv fn emit_cli_invalid_input(msg: str, mut out_buf: std.bytes.Bytes) -> u8 needs { std.sys.Stdio } {
+    emit_cli_error(core.ScrubError.InvalidInput { detail: msg.clone() }, mut out_buf)
+}
+
+priv enum ReadInputOutcome {
+    Ready { text: str },
+    Failed { err: core.ScrubError },
+}
+
+priv fn read_all_stdin_bounded() -> ReadInputOutcome needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.with_capacity(8192u64)
+    loop {
+        if buf.len() > MAX_INPUT_BYTES {
+            return ReadInputOutcome.Failed {
+                err: core.ScrubError.PayloadTooLarge {
+                    size: buf.len(),
+                    limit: MAX_INPUT_BYTES,
+                },
+            }
+        }
+        let read_res = try {
+            std.sys.Stdio.read_in(mut buf)?
+        } catch {
+            e => {
+                return ReadInputOutcome.Failed {
+                    err: core.ScrubError.InvalidInput {
+                        detail: "stdin read failed: $e",
+                    },
+                }
+            }
+        }
+        if buf.len() > MAX_INPUT_BYTES {
+            return ReadInputOutcome.Failed {
+                err: core.ScrubError.PayloadTooLarge {
+                    size: buf.len(),
+                    limit: MAX_INPUT_BYTES,
+                },
+            }
+        }
+        if read_res == 0u64 {
+            break
+        }
+    }
+    let text = try {
+        buf.into_str()?
+    } catch {
+        std.Malformed { .. } => {
+            return ReadInputOutcome.Failed {
+                err: core.ScrubError.InvalidInput {
+                    detail: "stdin input is not valid UTF-8",
+                },
+            }
+        }
+    }
+    ReadInputOutcome.Ready { text: move text }
+}
+
+priv fn run_one_shot(
+    subcmd: str,
+    raw_mode: bool,
+    move input_text: str,
+    mut out_buf: std.bytes.Bytes,
+) -> u8 needs { std.sys.Stdio } {
+    let is_envelope = !raw_mode && first_non_ws_is_lbrace(input_text)
+    if subcmd == "scrub" {
+        let rep = try {
+            if is_envelope {
+                let v = std.bytes.of_str(input_text)
+                core.run_envelope_bytes(v.view_of(), core.ScrubMode.Scrub, 1u64)?
+            } else {
+                core.run_scrub_input(move input_text, "stdin", 1u64)?
+            }
+        } catch {
+            e => {
+                return emit_cli_error(e, mut out_buf)
+            }
+        }
+        let code = rep.exit_code
+        out_buf.clear()
+        core.encode_report_json_into(rep, mut out_buf)
+        if write_out_buf_line(mut out_buf) { code } else { 2u8 }
+    } else if subcmd == "scan" {
+        let rep = try {
+            if is_envelope {
+                let v = std.bytes.of_str(input_text)
+                core.run_envelope_bytes(v.view_of(), core.ScrubMode.Scan, 1u64)?
+            } else {
+                core.run_scan_input(move input_text, "stdin", 1u64)?
+            }
+        } catch {
+            e => {
+                return emit_cli_error(e, mut out_buf)
+            }
+        }
+        let code = rep.exit_code
+        out_buf.clear()
+        core.encode_report_json_into(rep, mut out_buf)
+        if write_out_buf_line(mut out_buf) { code } else { 2u8 }
+    } else if subcmd == "policy-check" {
+        let rep = try {
+            if raw_mode {
+                core.run_policy_check_input(move input_text, core.default_policy(), "stdin", 1u64)?
+            } else {
+                let v = std.bytes.of_str(input_text)
+                core.run_envelope_bytes(v.view_of(), core.ScrubMode.PolicyCheck, 1u64)?
+            }
+        } catch {
+            e => {
+                return emit_cli_error(e, mut out_buf)
+            }
+        }
+        let code = rep.exit_code
+        out_buf.clear()
+        core.encode_report_json_into(rep, mut out_buf)
+        if write_out_buf_line(mut out_buf) { code } else { 2u8 }
+    } else {
+        emit_cli_invalid_input("unknown subcommand: ${subcmd}", mut out_buf)
+    }
+}
+
+priv fn trim_cr_end(line_buf: std.bytes.Bytes) -> u64 {
+    let n = line_buf.len()
+    if n > 0u64 && line_buf.byte(n - 1u64) == 13u8 {
+        n - 1u64
+    } else {
+        n
+    }
+}
+
+priv fn emit_session_oversize(size: u64, mut out_buf: std.bytes.Bytes) -> bool needs { std.sys.Stdio } {
+    let err_json = core.encode_error_json(core.ScrubError.PayloadTooLarge {
+        size: size,
+        limit: MAX_SESSION_LINE_BYTES,
+    })
+    write_str_line(err_json, mut out_buf)
+}
+
+priv fn process_session_line(
+    line: [u8],
+    receipt_id: u64,
+    mut out_buf: std.bytes.Bytes,
+    mut scratch: core.ScrubScratch,
+) -> bool needs { std.sys.Stdio } {
+    if is_all_ascii_ws(line) {
+        out_buf.clear()
+        core.encode_error_json_into(core.ScrubError.InvalidInput {
+            detail: "empty session request line",
+        }, mut out_buf)
+        return write_out_buf_line(mut out_buf)
+    }
+    let _ = core.process_session_request_into(line, receipt_id, mut scratch, mut out_buf)
+    write_out_buf_line(mut out_buf)
+}
+
+priv fn run_session_loop(mut out_buf: std.bytes.Bytes) -> u8 needs { std.sys.Stdio } {
+    let chunk_buf = std.bytes.Bytes.with_capacity(65536u64)
+    let line_buf = std.bytes.Bytes.with_capacity(65536u64)
+    let scratch = core.ScrubScratch.new()
+    let oversized: bool = false
+    let oversized_len: u64 = 0u64
+    let receipt_id: u64 = 1u64
+
+    loop {
+        chunk_buf.clear()
+        let n_read = try {
+            std.sys.Stdio.read_in(mut chunk_buf)?
+        } catch {
+            e => {
+                return emit_cli_invalid_input("stdin read failed: $e", mut out_buf)
+            }
+        }
+        if n_read == 0u64 {
+            if oversized {
+                if !emit_session_oversize(oversized_len, mut out_buf) {
+                    return 2u8
+                }
+            } else if line_buf.len() > 0u64 {
+                let end_idx = trim_cr_end(line_buf)
+                let wrote_ok = process_session_line(line_buf.view_range(0u64, end_idx), receipt_id, mut out_buf, mut scratch)
+                line_buf.clear()
+                if !wrote_ok {
+                    return 2u8
+                }
+            }
+            break
+        }
+        let chunk_len = chunk_buf.len()
+        let cv = chunk_buf.view_of()
+        let scan_pos: u64 = 0u64
+        while scan_pos < chunk_len {
+            let nl_pos = std.bytes.find_byte(cv, scan_pos, chunk_len, 10u8)
+            if nl_pos < chunk_len {
+                let seg_len = nl_pos - scan_pos
+                if oversized {
+                    oversized_len = oversized_len.saturating_add(seg_len)
+                    if !emit_session_oversize(oversized_len, mut out_buf) {
+                        return 2u8
+                    }
+                    line_buf.clear()
+                    oversized = false
+                    oversized_len = 0u64
+                    receipt_id = receipt_id.saturating_add(1u64)
+                } else if line_buf.is_empty() {
+                    if seg_len > MAX_SESSION_LINE_BYTES {
+                        if !emit_session_oversize(seg_len, mut out_buf) {
+                            return 2u8
+                        }
+                        receipt_id = receipt_id.saturating_add(1u64)
+                    } else {
+                        let end_idx = if seg_len > 0u64 && cv[nl_pos - 1u64] == 13u8 {
+                            nl_pos - 1u64
+                        } else {
+                            nl_pos
+                        }
+                        let wrote_ok = process_session_line(cv[scan_pos..end_idx], receipt_id, mut out_buf, mut scratch)
+                        receipt_id = receipt_id.saturating_add(1u64)
+                        if !wrote_ok {
+                            return 2u8
+                        }
+                    }
+                } else {
+                    let total_len = line_buf.len().saturating_add(seg_len)
+                    if total_len > MAX_SESSION_LINE_BYTES {
+                        line_buf.clear()
+                        if !emit_session_oversize(total_len, mut out_buf) {
+                            return 2u8
+                        }
+                        receipt_id = receipt_id.saturating_add(1u64)
+                    } else {
+                        if seg_len > 0u64 {
+                            line_buf.push_bytes(cv[scan_pos..nl_pos])
+                        }
+                        let end_idx = trim_cr_end(line_buf)
+                        let wrote_ok = process_session_line(line_buf.view_range(0u64, end_idx), receipt_id, mut out_buf, mut scratch)
+                        line_buf.clear()
+                        receipt_id = receipt_id.saturating_add(1u64)
+                        if !wrote_ok {
+                            return 2u8
+                        }
+                    }
+                }
+                scan_pos = nl_pos + 1u64
+            } else {
+                let rem_len = chunk_len - scan_pos
+                if oversized {
+                    oversized_len = oversized_len.saturating_add(rem_len)
+                } else {
+                    let total_len = line_buf.len().saturating_add(rem_len)
+                    if total_len > MAX_SESSION_LINE_BYTES {
+                        oversized = true
+                        oversized_len = total_len
+                        line_buf.clear()
+                    } else if rem_len > 0u64 {
+                        line_buf.push_bytes(cv[scan_pos..chunk_len])
+                    }
+                }
+                break
+            }
+        }
+    }
+    0u8
+}
+
+pub fn run_cli(args: Vec<str>) -> u8 needs { std.sys.Stdio } {
+    let out_buf = std.bytes.Bytes.with_capacity(4096u64)
+    let nargs = args.len()
+    if nargs == 0u64 || nargs > 2u64 {
+        return emit_cli_invalid_input(
+            "expected <scrub|scan|policy-check> [--raw] or <--session|--help|--version>",
+            mut out_buf,
+        )
+    }
+
+    let subcmd = args[0u64]
+    if nargs == 2u64 {
+        let flag = args[1u64]
+        if (subcmd == "scrub" || subcmd == "scan" || subcmd == "policy-check") && flag == "--raw" {
+            return match read_all_stdin_bounded() {
+                .Failed { err } => emit_cli_error(err, mut out_buf),
+                .Ready { text } => run_one_shot(subcmd, true, move text, mut out_buf),
+            }
+        }
+        return emit_cli_invalid_input(
+            "unexpected arguments; use <scrub|scan|policy-check> [--raw] or <--session|--help|--version>",
+            mut out_buf,
+        )
+    }
+
+    if subcmd == "--help" || subcmd == "-h" {
+        if write_help(mut out_buf) { 0u8 } else { 2u8 }
+    } else if subcmd == "--version" || subcmd == "-V" {
+        if write_str_line(VERSION_STR, mut out_buf) { 0u8 } else { 2u8 }
+    } else if subcmd == "--session" {
+        run_session_loop(mut out_buf)
+    } else if subcmd == "scrub" || subcmd == "scan" || subcmd == "policy-check" {
+        match read_all_stdin_bounded() {
+            .Failed { err } => emit_cli_error(err, mut out_buf),
+            .Ready { text } => run_one_shot(subcmd, false, move text, mut out_buf),
+        }
+    } else {
+        emit_cli_invalid_input("unknown subcommand: ${subcmd}", mut out_buf)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    run_cli(std.os.args())
+}

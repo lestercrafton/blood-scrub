@@ -1,0 +1,5 @@
+namespace neg
+
+pub fn unhandled_scrub(move raw: str) -> core.ScrubReport {
+    core.run_scrub_input(move raw, "neg", 1u64)
+}

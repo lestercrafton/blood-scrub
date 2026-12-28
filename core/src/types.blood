@@ -1,0 +1,252 @@
+namespace core
+
+pub const SCHEMA_VERSION: str = "blood-scrub/v1"
+pub const CORE_VERSION: str = "0.1.0"
+pub const MAX_INPUT_BYTES: u64 = 1048576u64
+pub const MAX_SESSION_LINE_BYTES: u64 = 4194304u64
+pub const DEFAULT_MAX_JSON_DEPTH: u64 = 64u64
+pub const MAX_ENVELOPE_JSON_DEPTH: u64 = 128u64
+pub const DIGEST_ALG: str = "fnv1a128-noncrypto"
+pub const ZERO_DIGEST: str = "00000000000000000000000000000000"
+
+@derive(Copy, Eq, Show)
+pub enum Decision {
+    Allow,
+    Redacted,
+    Blocked,
+}
+
+pub fn Decision.as_str(d: Decision) -> str {
+    match d {
+        Decision.Allow => "ALLOW",
+        Decision.Redacted => "REDACTED",
+        Decision.Blocked => "BLOCKED",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ScrubMode {
+    Scrub,
+    Scan,
+    PolicyCheck,
+}
+
+pub fn ScrubMode.as_str(m: ScrubMode) -> str {
+    match m {
+        ScrubMode.Scrub => "scrub",
+        ScrubMode.Scan => "scan",
+        ScrubMode.PolicyCheck => "policy-check",
+    }
+}
+
+@derive(Eq, Show)
+pub struct ScrubPolicy {
+    pub policy_id: str,
+    pub max_bytes: u64,
+    pub max_json_depth: u64,
+    pub redact_secrets: bool,
+    pub redact_pii: bool,
+    pub strip_unicode_smuggling: bool,
+    pub block_on_injection: bool,
+    pub block_on_secret: bool,
+    pub block_on_pii: bool,
+    pub block_on_smuggling: bool,
+    pub strict_json: bool,
+}
+
+pub fn default_policy() -> ScrubPolicy {
+    ScrubPolicy {
+        policy_id: "default",
+        max_bytes: MAX_INPUT_BYTES,
+        max_json_depth: DEFAULT_MAX_JSON_DEPTH,
+        redact_secrets: true,
+        redact_pii: true,
+        strip_unicode_smuggling: true,
+        block_on_injection: true,
+        block_on_secret: false,
+        block_on_pii: false,
+        block_on_smuggling: false,
+        strict_json: false,
+    }
+}
+
+pub fn clone_policy(p: ScrubPolicy) -> ScrubPolicy {
+    ScrubPolicy {
+        policy_id: p.policy_id.clone(),
+        max_bytes: p.max_bytes,
+        max_json_depth: p.max_json_depth,
+        redact_secrets: p.redact_secrets,
+        redact_pii: p.redact_pii,
+        strip_unicode_smuggling: p.strip_unicode_smuggling,
+        block_on_injection: p.block_on_injection,
+        block_on_secret: p.block_on_secret,
+        block_on_pii: p.block_on_pii,
+        block_on_smuggling: p.block_on_smuggling,
+        strict_json: p.strict_json,
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Finding {
+    pub rule_id: str,
+    pub category: str,
+    pub severity: str,
+    pub start_byte: u64,
+    pub end_byte: u64,
+    pub line: u64,
+    pub col: u64,
+    pub replacement: str,
+    pub message: str,
+}
+
+@derive(Eq, Show)
+pub struct TextEdit {
+    pub start_byte: u64,
+    pub end_byte: u64,
+    pub line: u64,
+    pub col: u64,
+    pub rule_id: str,
+    pub category: str,
+    pub severity: str,
+    pub replacement: str,
+    pub message: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScrubReceipt {
+    pub schema_version: str,
+    pub receipt_id: u64,
+    pub policy_id: str,
+    pub decision: str,
+    pub digest_alg: str,
+    pub input_digest: str,
+    pub output_digest: str,
+    pub receipt_tag: str,
+    pub input_bytes: u64,
+    pub output_bytes: u64,
+    pub secret_count: u64,
+    pub pii_count: u64,
+    pub unicode_count: u64,
+    pub injection_count: u64,
+    pub structure_count: u64,
+    pub findings: Vec<Finding>,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScrubReport {
+    pub schema_version: str,
+    pub ok: bool,
+    pub exit_code: u8,
+    pub mode: str,
+    pub decision: str,
+    pub scrubbed_text: Option<str>,
+    pub receipt: ScrubReceipt,
+}
+
+@derive(Eq, Show)
+pub enum ScrubError {
+    InvalidJson { detail: str, offset: u64 },
+    InvalidInput { detail: str },
+    PayloadTooLarge { size: u64, limit: u64 },
+    InvalidPermit { detail: str },
+}
+
+pub fn ScrubError.exit_code(e: ScrubError) -> u8 {
+    match e {
+        ScrubError.InvalidJson { .. } => 2u8,
+        ScrubError.InvalidInput { .. } => 2u8,
+        ScrubError.PayloadTooLarge { .. } => 2u8,
+        ScrubError.InvalidPermit { .. } => 2u8,
+    }
+}
+
+pub fn ScrubError.code(e: ScrubError) -> str {
+    match e {
+        ScrubError.InvalidJson { .. } => "invalid_json",
+        ScrubError.InvalidInput { .. } => "invalid_input",
+        ScrubError.PayloadTooLarge { .. } => "payload_too_large",
+        ScrubError.InvalidPermit { .. } => "invalid_permit",
+    }
+}
+
+pub fn ScrubError.message(e: ScrubError) -> str {
+    match e {
+        ScrubError.InvalidJson { detail, .. } => detail.clone(),
+        ScrubError.InvalidInput { detail } => detail.clone(),
+        ScrubError.PayloadTooLarge { size, limit } => {
+            "payload size ${size} exceeds limit ${limit}"
+        },
+        ScrubError.InvalidPermit { detail } => detail.clone(),
+    }
+}
+
+pub fn ScrubError.offset(e: ScrubError) -> Option<u64> {
+    match e {
+        ScrubError.InvalidJson { offset, .. } => .Some(offset),
+        ScrubError.InvalidInput { .. } => .None,
+        ScrubError.PayloadTooLarge { .. } => .None,
+        ScrubError.InvalidPermit { .. } => .None,
+    }
+}
+
+pub fn clone_finding(f: Finding) -> Finding {
+    Finding {
+        rule_id: f.rule_id.clone(),
+        category: f.category.clone(),
+        severity: f.severity.clone(),
+        start_byte: f.start_byte,
+        end_byte: f.end_byte,
+        line: f.line,
+        col: f.col,
+        replacement: f.replacement.clone(),
+        message: f.message.clone(),
+    }
+}
+
+pub fn clone_findings(xs: Vec<Finding>) -> Vec<Finding> {
+    let out: Vec<Finding> = Vec.with_capacity(xs.len())
+    for i in 0u64..xs.len() {
+        out.push(clone_finding(xs[i]))
+    }
+    out
+}
+
+pub fn compute_line_col_at(s: str, target_byte: u64) -> (u64, u64) {
+    let limit = if target_byte < s.len() { target_byte } else { s.len() }
+    let line: u64 = 1u64
+    let col: u64 = 1u64
+    for i in 0u64..limit {
+        let b = s.byte(i)
+        if b == 10u8 {
+            line = line + 1u64
+            col = 1u64
+        } else {
+            col = col + 1u64
+        }
+    }
+    (line, col)
+}
+
+pub struct ScrubScratch {
+    pub raw_bytes: std.bytes.Bytes,
+    pub uni_out: std.bytes.Bytes,
+    pub redact_out: std.bytes.Bytes,
+    pub fold_bytes: Vec<u8>,
+    pub fold_offs: Vec<u64>,
+    pub cc_digits: Vec<u8>,
+}
+
+pub fn ScrubScratch.with_cap(cap: u64) -> ScrubScratch {
+    ScrubScratch {
+        raw_bytes: std.bytes.Bytes.with_capacity(cap),
+        uni_out: std.bytes.Bytes.with_capacity(0u64),
+        redact_out: std.bytes.Bytes.with_capacity(0u64),
+        fold_bytes: Vec.with_capacity(cap),
+        fold_offs: Vec.with_capacity(cap),
+        cc_digits: Vec.with_capacity(24u64),
+    }
+}
+
+pub fn ScrubScratch.new() -> ScrubScratch {
+    ScrubScratch.with_cap(256u64)
+}

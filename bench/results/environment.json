@@ -1,0 +1,36 @@
+{
+  "schema_version": "blood-scrub/bench-env-v1",
+  "hardware": {
+    "cpu": "Apple M3 Max",
+    "arch": "arm64",
+    "logical_cpus": 16,
+    "memory_bytes": 51539607552
+  },
+  "os": {
+    "system": "Darwin",
+    "release": "24.6.0",
+    "product_version": "15.8.2",
+    "build_version": "24H232",
+    "platform": "macOS-15.8.2-arm64-arm-64bit-Mach-O"
+  },
+  "toolchains": {
+    "blood": "blood 0.0.21 (#6a1e4800, store vintage #84dcf744)",
+    "python": "Python 3.13.1",
+    "node": "v25.4.0",
+    "blood_binary": "/Users/lestercrafton/.gemini/antigravity/scratch/blood-scrub/cli/blood-scrub"
+  },
+  "protocol": {
+    "trials": 3,
+    "corpus_items": 500,
+    "warmup_items": 5,
+    "interleaved": true,
+    "runners": [
+      "blood_session",
+      "blood_oneshot",
+      "node_session",
+      "node_oneshot",
+      "python_session",
+      "python_oneshot"
+    ]
+  }
+}

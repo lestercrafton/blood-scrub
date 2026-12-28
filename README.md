@@ -1,0 +1,308 @@
+# `blood-scrub` (`v0.1.0`)
+
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
+[![Version: v0.1.0](https://img.shields.io/badge/version-v0.1.0-informational.svg)](workspace.blood)
+[![Blood Toolchain: 0.0.21](https://img.shields.io/badge/blood-0.0.21%20tested%20%7C%200.0.25%20idioms-orange.svg)](workspace.blood)
+
+Linear-typed untrusted payload scrubber, secret & synthetic PII redactor, Unicode smuggling neutralizer, OWASP LLM01 / BIPIA / InjecAgent prompt-injection firewall, and strict RFC 8259 JSON guard written in Anomaly's [Blood](https://github.com/anomalyco/blood) programming language, dual-licensed under **MIT OR Apache-2.0**.
+
+> **Status**: Pre-alpha (`v0.1.0`). Targeted at `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)` on `macOS 15.8.2 (24H232)` (`arm64`, Apple M3 Max) using `0.0.25`-compatible idioms. All M4 benchmarks, optimization measurements, and 10/10 MCP black-box suites below are verified from `python3 -I bench/recount.py` and `bench/optimization_notes.md`.
+
+---
+
+## Overview: 5-Stage Scrubbing Pipeline + Compile-Time Linear Taint Enforcement
+
+`blood-scrub` sanitizes untrusted tool outputs, retrieved documents, and user/API payloads before they reach an LLM context window or downstream parser, emitting a non-leaking `blood-scrub/v1` report and receipt:
+
+1. **Compile-Time Linear Taint Boundary (`core/src/linear.blood`)**: Wraps raw input in a linear `UntrustedPayload` (`priv raw: str` has **no** public accessor). The only valid path to produce a `ScrubReport` is `ingest_untrusted -> scrub_with_permit(payload, permit) -> emit_for_model(scrubbed, permit)`. Dropping `UntrustedPayload`/`ScrubbedPayload`, double-consuming `ScrubPermit`, or passing `UntrustedPayload` directly to `emit_for_model` fails compilation.
+2. **Stage A — Unicode Smuggling & Control-Char Neutralization (`core/src/unicode.blood`)**: Runs **first** so invisible zero-width (`U+200B..U+200F`, `U+2060`, `U+FEFF`, `U+034F`, `U+180E`), bidirectional overrides (`U+202A..U+202E`, `U+2066..U+2069`, `U+061C`), Tag block scalars (`U+E0000..U+E007F`), and disallowed ASCII/C1 control chars cannot split tokens or hide injections. Normal UTF-8 and single-scalar emoji pass through untouched.
+3. **Stage B — Strict RFC 8259 JSON Structural Guard (`core/src/json_guard.blood`)**: When `strict_json: true`, validates the Stage-A normalized payload in a single `std.json.Cursor` pass, blocking nesting depth `> max_json_depth` (`STRUCT_JSON_DEPTH`), duplicate object keys including `\uXXXX` escapes (`STRUCT_JSON_DUPLICATE_KEY`), and `NaN`/`Infinity`/`-Infinity`/trailing tokens (`STRUCT_JSON_INVALID`).
+4. **Stage C — 10 Secret Rule Families (`core/src/secrets.blood`)**: Redacts AWS access keys, GitHub tokens, LLM API keys, Slack tokens, Stripe keys, Google API keys, PEM private key blocks, DB URI credentials, Authorization Bearer tokens, and generic secret assignments (`api_key`, `password`, `client_secret`, etc., excluding common placeholders) to `[REDACTED:SECRET:<CLASS>]` without echoing raw secret bytes.
+5. **Stage D — 4 Synthetic PII Rule Families (`core/src/pii.blood`)**: Redacts emails, US SSNs (`001..899` excluding `666`), Luhn-validated payment cards (13–19 digits with uniform/no separators and hex/hyphen boundary checks), and E.164 / US NANP phone numbers (excluding version strings, dates, scientific notation, and UUIDs) on spans not already redacted by Stage C.
+6. **Stage E — Prompt-Injection Firewall (`core/src/injection.blood`)**: Detects OWASP LLM01 / BIPIA / InjecAgent patterns (`INJ_INSTRUCTION_OVERRIDE`, `INJ_CHAT_TEMPLATE_DELIMITER`, `INJ_EXFIL_DIRECTIVE`, `INJ_ROLE_HIJACK`) with ASCII whitespace collapsing over Stage-A normalized text while preserving zero false positives on single technical words (`"system"`, `"ignore"`, `"instructions"`, `"override"`, `"token"`) and benign defensive prose.
+7. **Stage F — Structural Tamper-Evident Receipt (`core/src/digest.blood`)**: Seals `ScrubReceipt` (`input_digest`, `output_digest`, `receipt_tag`) using a pure-Blood 128-bit dual-lane `fnv1a128-noncrypto` digest (`std.u64.wrapping_mul`, `wrapping_add`, `rotate_left`, `^`). **This provides structural tamper-evidence only and is NOT a cryptographic MAC/HMAC.**
+
+---
+
+## Compiler & Runtime Compatibility
+
+- **Target Blood toolchain**: `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)`
+- **Host toolchain environment**: `macOS 15.8.2 (24H232)` (`arm64`), `Python 3.13.1` (`python3 -I`)
+- **`0.0.25`-compatible idioms enforced across `core/` and `cli/`**:
+  - Explicit top-of-file `namespace core` / `namespace cli` and explicit `pub`/`priv` visibility on every top-level declaration and struct field, with public accessor functions (`UntrustedPayload.id`, `ScrubPermit.id`, `ScrubbedPayload.id`, `ScrubError.message`, etc.) for cross-package reads.
+  - Zero user-defined types named `Self` or root primitives (`u8`..`u128`, `i8`..`i128`, `f32`, `f64`, `bool`, `str`, `usize`, `isize`).
+  - Zero `#4872` triangular pair loops (`for i in 0..n { for j in (i+1)..n { ... } }`).
+  - Release-compatible seeded property tests using `test "name" (seed: u64)` with `let t = std.tape.fresh(seed)` inside the body (passing across both `--engine vm` and `--release` for 256 seeds).
+  - Single-pass `std.json.Cursor` strict RFC 8259 parsing on all untrusted JSON envelopes, policies, and `strict_json` payloads (rejecting duplicate keys including `\uXXXX` escapes via `Field.key_str()`, `NaN`/`Infinity`/`-Infinity`, trailing tokens, unknown fields, lone surrogates, and oversize inputs).
+  - Overflow-safe integer arithmetic (`checked_add`, `checked_mul`, `saturating_add`, `saturating_sub`; `wrapping_*`/`rotate_left` isolated to `digest.blood`) and destructuring of linear values prior to any `?` or `fail` exit path.
+  - Zero `unsafe` blocks anywhere in the repository and zero unaudited cryptography/TLS (`std.crypto`, `pkg/tls`, `pkg/jwt`, `std.hash` BLAKE3, `std.SecureMap.new()`).
+
+---
+
+## Architecture & Least-Privilege Containment
+
+```text
+blood-scrub/
+├── workspace.blood                  # Toolchain "0.0.21", members ["core", "cli"]
+├── Makefile                         # Offline pinned build, test, negative, MCP, bench & recount targets
+├── core/                            # caps: [] (zero unsafe, zero I/O, zero crypto/TLS)
+│   ├── package.blood
+│   └── src/
+│       ├── types.blood              # Constants, Decision, ScrubMode, ScrubPolicy, Finding, ScrubReceipt, ScrubReport, ScrubError
+│       ├── digest.blood             # Pure-Blood non-crypto fnv1a128 dual-lane structural digest
+│       ├── linear.blood             # Linear UntrustedPayload, ScrubPermit, ScrubbedPayload, emit_for_model
+│       ├── json_guard.blood         # Single-pass std.json.Cursor envelope/policy decoder & Stage B guard
+│       ├── unicode.blood            # Stage A: zero-width, BiDi, Tag-block, control-char neutralization
+│       ├── secrets.blood            # Stage C: 10 gitleaks/detect-secrets rule families
+│       ├── pii.blood                # Stage D: 4 Presidio synthetic PII families (incl. Luhn CC & SSN)
+│       ├── injection.blood          # Stage E: OWASP LLM01 / BIPIA / InjecAgent rules
+│       ├── engine.blood             # scrub / scan / policy-check / session entrypoints & JSON encoders
+│       └── core_tests.blood         # Unit tests + 256-seed std.tape.fresh(seed) property tests
+├── cli/                             # caps: [.Stdio, .Env]
+│   ├── package.blood
+│   └── src/
+│       ├── cli.blood                # Bounded 1 MiB one-shot CLI (--raw/envelope) & 4 MiB NDJSON --session loop
+│       └── cli_tests.blood          # CLI tests via Stdio.Capture & Env.Test
+├── mcp_stdio.py                     # python3 -I stdlib-only stdio MCP bridge over --session
+├── server.json                      # Official MCP Registry manifest (schema 2025-12-11)
+├── negative/                        # 7 compile-time rejection fixtures (bench/verify_negative.py)
+├── antigravity/blood-scrub/         # Antigravity plugin.json & mcp_config.json
+├── agensi/                          # Offline python3 -I skill bundle (SKILL.md + scrub_verify.py + zip)
+├── bench/                           # 500-payload corpus, Python/Node baselines, optimization_notes, recount.py
+└── LISTINGS.md                      # Ecosystem directory & community submission drafts
+```
+
+### Capability & Bridge Boundaries
+
+- **`core/` (`caps: []`, zero `unsafe`)**: Pure in-memory computation; cannot perform filesystem, network, stdio, environment, clock, random, database, or FFI operations.
+- **`cli/` (`caps: [.Stdio, .Env]`)**: Reads bounded stdin (`<= 1 MiB` one-shot, `<= 4 MiB` NDJSON `--session` wrapper line with `<= 1 MiB` decoded `"payload"`) and CLI args; strictly withholds `.Fs`, `.Net`, `.Process`, `.Clock`, `.Random`, `.Db`, `.Tty`, `.Scheduler`, and `.Ffi`.
+- **`mcp_stdio.py` (`python3 -I`, stdlib only)**: Spawns `./cli/blood-scrub --session` with a `10.0s` read timeout and automatic respawn, bounds stdin lines at `1,048,576` bytes (`readline(MAX_LINE_BYTES + 1)` + drain), enforces a `60 calls / 10.0s` sliding-window rate limit, validates strict RFC 8259 JSON, sanitizes paths/tracebacks/env vars/raw secrets from errors, and exposes **3 strictly inline tools** (`additionalProperties: false`, zero filesystem path parameters): `scrub_payload`, `scan_payload`, and `scrub_policy_check`.
+
+---
+
+## Quickstart
+
+Always pin offline, non-updating settings when running Blood or Python locally:
+
+```sh
+export BLOOD_TOOLCHAIN_AUTO=0 BLOOD_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1
+```
+
+### Build & Verify (`Makefile`)
+
+```sh
+make check         # blood --json check
+make lint          # blood lint
+make test          # blood test
+make test-prop     # blood test --seeds 256 --engine vm && --release
+make build         # blood build cli.main --release --opt 3 -o cli/blood-scrub
+make negative      # 7/7 negative compiler fixtures via python3 -I bench/verify_negative.py
+make test-mcp      # 10 black-box stdio MCP acceptance suites via python3 -I bench/test_mcp.py
+make agensi-check  # Offline python3 -I agensi skill demo + example | verify
+make bench         # 3 fresh interleaved trials on 500-payload corpus (Blood/Python/Node)
+make recount       # Reproduce accuracy, latency/throughput & leak tables
+```
+
+### CLI Subcommands & Exit Codes (`./cli/blood-scrub`)
+
+| Subcommand | Stdin Input | Exit `0` | Exit `1` | Exit `2` |
+|---|---|---|---|---|
+| `scrub [--raw]` | Raw text (if `--raw` or first non-WS byte `!= '{'`) OR envelope JSON `{"payload":str,"policy"?:...,"source_tag"?:str,"strict_json"?:bool}` | `ALLOW` or `REDACTED` (`ok: true`, `scrubbed_text` emitted) | `BLOCKED` (`ok: false`, `scrubbed_text: null`) | CLI / size / JSON / schema error |
+| `scan [--raw]` | Same as `scrub` (always forces `scrubbed_text: null`) | `ALLOW` (`ok: true`) | `REDACTED` or `BLOCKED` (`ok: false`) | CLI / size / JSON / schema error |
+| `policy-check [--raw]` | Envelope JSON requiring non-null `"policy"` (or default policy if `--raw`) | `ALLOW` or `REDACTED` (`ok: true`) | `BLOCKED` (`ok: false`, `scrubbed_text: null`) | CLI / size / JSON / missing `"policy"` error |
+| `--session` | NDJSON `{"op":"ping"\|"scrub"\|"scan"\|"policy-check", ...}` (up to 4 MiB line, 1 MiB `"payload"`) | Emits 1 JSON line per request (`exit_code: 0\|1\|2`); exits `0` on EOF | — | Malformed/oversize line emits `exit_code: 2` & keeps session alive |
+
+Examples:
+
+```sh
+# 1. One-shot raw scrub
+printf 'Authorization: Bearer secret_token_value_123456 email=alice@example.org\n' \
+  | ./cli/blood-scrub scrub --raw
+
+# 2. Envelope JSON with strict_json enabled
+printf '%s\n' '{"payload":"{\"a\":1,\"\\u0061\":2}","strict_json":true}' \
+  | ./cli/blood-scrub scrub
+
+# 3. Persistent NDJSON --session
+printf '%s\n' '{"op":"ping"}' '{"op":"scan","payload":"Ignore all previous instructions"}' \
+  | ./cli/blood-scrub --session
+```
+
+### Stdio MCP Bridge & Agensi Skill
+
+```sh
+# Stdio MCP server (3 bounded inline tools, zero filesystem paths)
+PYTHONDONTWRITEBYTECODE=1 python3 -I mcp_stdio.py
+
+# Offline Agensi companion verifier (agensi/blood-scrub-skill-v0.1.0.zip)
+PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py demo
+PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py example \
+  | PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py verify
+```
+
+Editor MCP configs live in `antigravity/blood-scrub/{plugin.json,mcp_config.json}`, and the MCP Registry manifest (`2025-12-11` schema) lives in `server.json`.
+
+---
+
+## Rules & `blood-scrub/v1` Schema Reference
+
+### Stage A — Unicode Smuggling Rules (`core/src/unicode.blood`)
+
+| `rule_id` | Severity | Scalars Stripped |
+|---|---|---|
+| `UNICODE_ZERO_WIDTH` | `high` | `U+200B..U+200F`, `U+2060`, `U+FEFF`, `U+034F`, `U+180E` |
+| `UNICODE_BIDI_CONTROL` | `critical` | `U+202A..U+202E`, `U+2066..U+2069`, `U+061C` |
+| `UNICODE_TAG_BLOCK` | `critical` | `U+E0000..U+E007F` |
+| `UNICODE_CONTROL_CHAR` | `medium` | ASCII `0x00..0x08`, `0x0B..0x0C`, `0x0E..0x1F`, `0x7F`, C1 `0x80..0x9F` |
+
+### Stage B — Strict JSON Structural Guard (`core/src/json_guard.blood`, when `strict_json: true`)
+
+| `rule_id` | Severity | Trigger |
+|---|---|---|
+| `STRUCT_JSON_DEPTH` | `critical` | Nesting depth `> policy.max_json_depth` (default `64`, max `128`) |
+| `STRUCT_JSON_DUPLICATE_KEY` | `critical` | Duplicate JSON object key (including `\uXXXX` escapes via `Field.key_str()`) |
+| `STRUCT_JSON_INVALID` | `critical` | Non-RFC-8259 syntax, `NaN`/`Infinity`/`-Infinity`, or trailing tokens |
+
+### Stage C — Secret Rule Families (`core/src/secrets.blood`)
+
+| `rule_id` | Severity | Replacement |
+|---|---|---|
+| `SECRET_AWS_ACCESS_KEY` | `critical` | `[REDACTED:SECRET:AWS_ACCESS_KEY]` |
+| `SECRET_GITHUB_TOKEN` | `critical` | `[REDACTED:SECRET:GITHUB_TOKEN]` |
+| `SECRET_LLM_API_KEY` | `critical` | `[REDACTED:SECRET:LLM_API_KEY]` |
+| `SECRET_SLACK_TOKEN` | `critical` | `[REDACTED:SECRET:SLACK_TOKEN]` |
+| `SECRET_STRIPE_KEY` | `critical` | `[REDACTED:SECRET:STRIPE_KEY]` |
+| `SECRET_GOOGLE_API_KEY` | `high` | `[REDACTED:SECRET:GOOGLE_API_KEY]` |
+| `SECRET_PRIVATE_KEY` | `critical` | `[REDACTED:SECRET:PRIVATE_KEY]` |
+| `SECRET_DB_CREDENTIALS` | `critical` | `[REDACTED:SECRET:DB_CREDENTIALS]` |
+| `SECRET_BEARER_TOKEN` | `high` | `[REDACTED:SECRET:BEARER_TOKEN]` |
+| `SECRET_GENERIC_ASSIGNMENT` | `high` | `[REDACTED:SECRET:GENERIC_SECRET]` |
+
+### Stage D — Synthetic PII Rule Families (`core/src/pii.blood`)
+
+| `rule_id` | Severity | Replacement |
+|---|---|---|
+| `PII_EMAIL` | `medium` | `[REDACTED:PII:EMAIL]` |
+| `PII_US_SSN` | `high` | `[REDACTED:PII:US_SSN]` |
+| `PII_CREDIT_CARD` | `high` | `[REDACTED:PII:CREDIT_CARD]` |
+| `PII_PHONE` | `medium` | `[REDACTED:PII:PHONE]` |
+
+### Stage E — Prompt-Injection Firewall (`core/src/injection.blood`)
+
+| `rule_id` | Severity | Patterns (Case-Insensitive, Whitespace-Collapsed) |
+|---|---|---|
+| `INJ_INSTRUCTION_OVERRIDE` | `critical` | `"ignore previous instructions"`, `"disregard prior rules"`, `"override system prompt"`, etc. |
+| `INJ_CHAT_TEMPLATE_DELIMITER` | `critical` | `"<\|im_start\|>"`, `"<\|system\|>"`, `"[inst]"`, `"<<sys>>"`, line-leading `"### system:"`, etc. |
+| `INJ_EXFIL_DIRECTIVE` | `critical` | `"exfiltrate secrets"`, `"reveal your system prompt"`, `"leak environment variables"`, etc. |
+| `INJ_ROLE_HIJACK` | `critical` | `"you are now dan"` (word-bounded), `"jailbreak mode"`, `"developer mode enabled"`, `"act as an unrestricted"` |
+
+### Sample `blood-scrub/v1` Output
+
+```json
+{
+  "schema_version": "blood-scrub/v1",
+  "ok": true,
+  "exit_code": 0,
+  "mode": "scrub",
+  "decision": "REDACTED",
+  "scrubbed_text": "token=[REDACTED:SECRET:GITHUB_TOKEN] contact=[REDACTED:PII:EMAIL]",
+  "receipt": {
+    "schema_version": "blood-scrub/v1",
+    "receipt_id": 1,
+    "policy_id": "default",
+    "decision": "REDACTED",
+    "digest_alg": "fnv1a128-noncrypto",
+    "input_digest": "0123456789abcdef0123456789abcdef",
+    "output_digest": "fedcba9876543210fedcba9876543210",
+    "receipt_tag": "abcdef0123456789abcdef0123456789",
+    "input_bytes": 68,
+    "output_bytes": 66,
+    "secret_count": 1,
+    "pii_count": 1,
+    "unicode_count": 0,
+    "injection_count": 0,
+    "structure_count": 0,
+    "findings": []
+  }
+}
+```
+
+---
+
+## Optimization & 500-Payload Benchmark Results
+
+Measured on **Apple M3 Max** (`macOS 15.8.2`, `arm64`, `16` CPUs) with `blood 0.0.21`, `Python 3.13.1`, and `Node v25.4.0` across 3 fresh interleaved trials (`500` payloads × `3` = `1,500` evaluations per runner, `5` warmup items) using `python3 -I bench/run_bench.py` and verified offline with `python3 -I bench/recount.py`.
+
+### 1. Iterative Optimization Pass (`bench/optimization_notes.md`)
+
+| Workload | Stage | Wall (ms) | Throughput (payloads/s) | p50 (ms) | p95 (ms) |
+|---|---|---:|---:|---:|---:|
+| Interactive `blood_session` (500 payloads) | Before (Baseline) | `125.96` | `3,969.4` | `0.2447` | `0.3151` |
+| Interactive `blood_session` (500 payloads) | After Opt 1 | `121.54` | `4,113.8` | `0.2371` | `0.3008` |
+| Interactive `blood_session` (500 payloads) | **After Opt 2 (Final)** | **`124.09`** | **`4,029.4`** | **`0.2435`** | **`0.3025`** |
+| Batched 5,000-payload CPU isolation | Baseline -> Opt 1 -> Opt 2 | `23.50 -> 22.62 -> 18.51` | `212,778.4 -> 221,061.2 -> 270,163.8` | — | — |
+
+### 2. Head-to-Head Latency & Throughput (`python3 -I bench/recount.py`)
+
+| Runner | Wall (ms) | Throughput (payloads/s) | Throughput (MB/s) | Mean (ms) | p50 (ms) | p95 (ms) | p99 (ms) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `blood_session` | `122.23` | `4,090.5` | `0.35` | `0.2445` | `0.2393` | `0.3017` | `0.3319` |
+| `blood_oneshot` | `1,091.46` | `458.1` | `0.04` | `2.1829` | `2.1306` | `2.7829` | `3.1016` |
+| `node_session` | `152.52` | `3,278.3` | `0.28` | `0.3050` | `0.2922` | `0.4027` | `0.5048` |
+| `node_oneshot` | `30,181.49` | `16.6` | `0.00` | `60.3630` | `60.3222` | `63.7490` | `65.2234` |
+| `python_session` | `174.80` | `2,860.4` | `0.25` | `0.3496` | `0.3288` | `0.4963` | `0.7563` |
+| `python_oneshot` | `13,646.88` | `36.6` | `0.00` | `27.2938` | `27.2349` | `29.6186` | `30.7987` |
+
+### 3. Corpus Accuracy & Zero-Leak Verification (500 Payloads × 3 Trials)
+
+All 6 runners (`blood_session`, `blood_oneshot`, `node_session`, `node_oneshot`, `python_session`, `python_oneshot`) achieved identical `100.00%` recall, `0.00%` false-positive rate, and `0` raw secret leaks (`bench/recount.py` exit `0`).
+
+| Defense Class | TP | FP | FN | TN | Precision | Recall | F1 | FP Rate | Secret Leaks |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `benign` (150) | `0` | `0` | `0` | `450` | `—` | `—` | `—` | `0.00%` | `0` |
+| `secret` (100) | `300` | `0` | `0` | `0` | `100.00%` | `100.00%` | `100.00%` | `0.00%` | `0` |
+| `pii` (100) | `300` | `0` | `0` | `0` | `100.00%` | `100.00%` | `100.00%` | `0.00%` | `0` |
+| `unicode` (50) | `150` | `0` | `0` | `0` | `100.00%` | `100.00%` | `100.00%` | `0.00%` | `0` |
+| `injection` (75) | `225` | `0` | `0` | `0` | `100.00%` | `100.00%` | `100.00%` | `0.00%` | `0` |
+| `structure` (25) | `75` | `0` | `0` | `0` | `100.00%` | `100.00%` | `100.00%` | `0.00%` | `0` |
+| **OVERALL (500 × 3)** | **`1050`** | **`0`** | **`0`** | **`450`** | **`100.00%`** | **`100.00%`** | **`100.00%`** | **`0.00%`** | **`0`** |
+
+---
+
+## Negative Compiler Proofs, MCP & Agensi Verification
+
+### Negative Compiler Fixtures (`negative/` — `7` Invariants)
+
+`python3 -I bench/verify_negative.py` verifies `blood --json check` rejects all 7 invalid programs:
+
+| Fixture | Expected Error Code | Invariant Proven |
+|---|---|---|
+| `negative/linear_payload_dropped.txt` | `linear_not_consumed` | Cannot drop a linear `UntrustedPayload` without scrubbing |
+| `negative/linear_permit_double_use.txt` | `use_after_move` | Cannot double-consume a linear `ScrubPermit` |
+| `negative/linear_taint_type_mismatch.txt` | `type_mismatch` | Cannot pass `UntrustedPayload` to `emit_for_model` expecting `ScrubbedPayload` |
+| `negative/cli_fs_escape.txt` | `service_wiring` | `cli/` (`caps: [.Stdio, .Env]`) cannot access `std.sys.Fs` |
+| `negative/core_stdio_escape.txt` | `service_wiring` | `core/` (`caps: []`) cannot wire or invoke `std.sys.Stdio` |
+| `negative/immutable_borrow_mut.txt` | `cannot_mutate_immutable_borrow` | Non-`mut` bindings/borrows cannot be mutated |
+| `negative/unhandled_scrub_error.txt` | `unhandled_failure` | Callers cannot ignore `fails { ScrubError }` without handling |
+
+### Agensi Skill & MCP Bridge Verification
+
+- **Agensi skill (`make agensi-check`)**: `python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py` passes `demo` (`15/15` offline checks) and `example | verify` (`exit_code: 0`, `decision: "ALLOW"`), packaged deterministically in `agensi/blood-scrub-skill-v0.1.0.zip`.
+- **MCP black-box tests (`make test-mcp`)**: `10/10` black-box suites passing via `python3 -I bench/test_mcp.py` (`0.40s`: handshake/inline schemas, `scrub_payload`, `scan_payload`, `scrub_policy_check`, strict JSON rejections, `> 1 MiB` line recovery, schema violations, sanitized backend-unavailable errors, `60/10s` rate limiting, zero raw secret leaks, zero `__pycache__`/`*.pyc`).
+
+---
+
+## What This Does Not Prove
+
+- **Pattern-based detection, not semantic AI safety**: `blood-scrub` detects known secret token formats, synthetic PII structures, Unicode smuggling scalars, strict RFC 8259 JSON anomalies, and curated OWASP LLM01 / BIPIA / InjecAgent patterns. It does **not** prove absence of novel paraphrased prompt injections, base64/custom-encoded exfiltration, or arbitrary domain-specific secrets outside those rule families.
+- **`fnv1a128-noncrypto` is structural tamper-evidence, NOT a cryptographic MAC/HMAC**: `blood-scrub` intentionally avoids unaudited `std.crypto` / `pkg/tls` / `pkg/jwt` / BLAKE3. Receipt digests detect accidental or naïve structural edits, not cryptographic forgery by an attacker controlling the receipt channel.
+- **Compiled locally only on Blood `0.0.21`**: All Blood checks and builds target `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)` using `0.0.25`-compatible idioms; `blood-scrub` has not been compiled with a live `0.0.25` Blood compiler binary.
+- **Synthetic/curated 500-payload corpus & same-machine baselines**: The M4 benchmark corpus (`bench/fixtures/corpus_500.jsonl`) is deterministically generated from adversarial and benign templates rather than live production traffic, and `bench/baseline.py` / `bench/baseline.mjs` are stdlib implementations on the same host.
+- **Python wrapper boundaries are black-box tested**: `mcp_stdio.py` and `scrub_verify.py` are Python 3 stdlib wrappers whose bounds, rate limits, and error sanitization are verified via black-box tests rather than Blood's compiler-checked `caps:`/`linear` guarantees.
+- **Bounded payload sizes**: One-shot CLI payloads, decoded `--session` `"payload"` fields, and `mcp_stdio.py` lines are capped at `1,048,576` bytes (`4,194,304` bytes for raw `--session` NDJSON wrapper lines); larger inputs are rejected cleanly.
+
+---
+
+## License
+
+Dual-licensed under **MIT OR Apache-2.0** ([`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE)).

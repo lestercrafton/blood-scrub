@@ -1,0 +1,22 @@
+namespace neg
+
+pub fn double_use_permit(move raw: str) -> u64 {
+    let p1 = core.ingest_untrusted(1u64, raw.clone(), "neg")
+    let p2 = core.ingest_untrusted(1u64, move raw, "neg")
+    let permit = core.issue_permit(1u64, core.default_policy(), core.ScrubMode.Scrub)
+    let id1 = try {
+        let (s1, pm1) = core.scrub_with_permit(move p1, move permit)?
+        let r1 = core.emit_for_model(move s1, move pm1)?
+        r1.receipt.receipt_id
+    } catch {
+        _ => 0u64,
+    }
+    let id2 = try {
+        let (s2, pm2) = core.scrub_with_permit(move p2, move permit)?
+        let r2 = core.emit_for_model(move s2, move pm2)?
+        r2.receipt.receipt_id
+    } catch {
+        _ => 0u64,
+    }
+    id1 + id2
+}

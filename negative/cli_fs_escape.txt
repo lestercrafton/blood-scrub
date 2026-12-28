@@ -1,0 +1,6 @@
+namespace neg
+
+pub fn main() -> u8 needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.read_text("secret.txt")? } catch { _ => "" }
+    0u8
+}

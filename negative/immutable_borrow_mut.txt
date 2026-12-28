@@ -1,0 +1,5 @@
+namespace neg
+
+pub fn mutate_borrowed_vec(xs: Vec<str>) {
+    xs.push("escape")
+}
