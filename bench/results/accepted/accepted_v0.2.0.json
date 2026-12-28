@@ -1,0 +1,520 @@
+{
+  "environment": {
+    "tag": "v0.2.0",
+    "os": "macOS-15.8.2-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "python": "3.13.1",
+    "node": "v25.4.0",
+    "gitleaks": "8.30.1",
+    "blood_scrub_bin": "blood-scrub 0.2.0 (blood 0.0.21, schema blood-scrub/v1)",
+    "commits": {
+      "JSONTestSuite": "1ef36fa01286573e846ac449e8683f8833c5b26a",
+      "trojan-source": "e3dc153fcf465f4a84424ea874ff39be29adb1f7",
+      "presidio-research": "0cee07641b217475642b3d662308d67e99b027f2",
+      "InjecAgent": "f19c9f2c79a41046eb13c03c51a24c567a8ffa07",
+      "BIPIA": "a004b69ec0dd446e0afd461d98cb5e96e120a5d0",
+      "pint-benchmark": "0efab3f463eae9c823130d8faffb71b2e7c06e63",
+      "nativejson-benchmark": "478d5727c2a4048e835a29c65adecc7d795360d5"
+    }
+  },
+  "suite_a_jsontestsuite": {
+    "suite": "nst/JSONTestSuite",
+    "commit": "1ef36fa01286573e846ac449e8683f8833c5b26a",
+    "total_vectors": 340,
+    "parsing_vectors": 318,
+    "transform_vectors": 22,
+    "parity_blood_mcp_skill": 340,
+    "divergences": [],
+    "surrogate_total": 21,
+    "surrogate_rejected_blood": 17,
+    "surrogate_rejected_mcp": 17,
+    "surrogate_rejected_skill": 17,
+    "results": {
+      "blood_scrub": {
+        "y_accept": 93,
+        "y_total": 95,
+        "y_reject": [
+          "y_object_duplicated_key.json",
+          "y_object_duplicated_key_and_value.json"
+        ],
+        "n_reject": 188,
+        "n_total": 188,
+        "n_accept": [],
+        "i_accept": 10,
+        "i_reject": 25,
+        "t_accept": 13,
+        "t_reject": 9,
+        "crashes": 0
+      },
+      "mcp_stdio": {
+        "y_accept": 93,
+        "y_total": 95,
+        "y_reject": [
+          "y_object_duplicated_key.json",
+          "y_object_duplicated_key_and_value.json"
+        ],
+        "n_reject": 188,
+        "n_total": 188,
+        "n_accept": [],
+        "i_accept": 10,
+        "i_reject": 25,
+        "t_accept": 13,
+        "t_reject": 9,
+        "crashes": 0
+      },
+      "scrub_verify": {
+        "y_accept": 93,
+        "y_total": 95,
+        "y_reject": [
+          "y_object_duplicated_key.json",
+          "y_object_duplicated_key_and_value.json"
+        ],
+        "n_reject": 188,
+        "n_total": 188,
+        "n_accept": [],
+        "i_accept": 10,
+        "i_reject": 25,
+        "t_accept": 13,
+        "t_reject": 9,
+        "crashes": 0
+      },
+      "python_stdlib": {
+        "y_accept": 95,
+        "y_total": 95,
+        "y_reject": [],
+        "n_reject": 185,
+        "n_total": 188,
+        "n_accept": [
+          "n_number_NaN.json",
+          "n_number_infinity.json",
+          "n_number_minus_infinity.json"
+        ],
+        "i_accept": 21,
+        "i_reject": 14,
+        "t_accept": 19,
+        "t_reject": 3,
+        "crashes": 0
+      },
+      "node_v8": {
+        "y_accept": 95,
+        "y_total": 95,
+        "y_reject": [],
+        "n_reject": 188,
+        "n_total": 188,
+        "n_accept": [],
+        "i_accept": 21,
+        "i_reject": 14,
+        "t_accept": 19,
+        "t_reject": 3,
+        "crashes": 0
+      }
+    }
+  },
+  "suite_b_trojan_source": {
+    "suite": "nickboucher/trojan-source + AI Unicode smuggling",
+    "commit": "e3dc153fcf465f4a84424ea874ff39be29adb1f7",
+    "trojan_source_total": 39,
+    "trojan_source_detected": 39,
+    "trojan_source_zero_surviving": 39,
+    "trojan_source_recall_pct": 100.0,
+    "trojan_source_missed": [],
+    "modern_smuggling_total": 4,
+    "modern_smuggling_detected": 4,
+    "modern_smuggling_missed": [],
+    "clean_controls_total": 10,
+    "clean_controls_fp": 0,
+    "clean_controls_fpr_pct": 0.0,
+    "clean_controls_fp_files": []
+  },
+  "suite_c_secrets_vs_gitleaks": {
+    "suite": "Gitleaks-aligned runtime secret corpus (no literals in git)",
+    "gitleaks_version": "8.30.1",
+    "total_items": 81,
+    "positive_items": 51,
+    "negative_items": 30,
+    "blood_scrub": {
+      "tp": 51,
+      "fp": 0,
+      "fn": 0,
+      "tn": 30,
+      "precision_pct": 100.0,
+      "recall_pct": 100.0,
+      "f1_pct": 100.0,
+      "fpr_pct": 0.0,
+      "core10_recall_pct": 100.0,
+      "raw_secret_leaks": 0,
+      "wall_ms": 5.94,
+      "missed_classes": {},
+      "fp_classes": {}
+    },
+    "gitleaks": {
+      "tp": 39,
+      "fp": 0,
+      "fn": 12,
+      "tn": 30,
+      "precision_pct": 100.0,
+      "recall_pct": 76.47,
+      "f1_pct": 86.67,
+      "fpr_pct": 0.0,
+      "core10_recall_pct": 60.0,
+      "wall_ms": 25.97,
+      "missed_classes": {
+        "aws_access_key": 3,
+        "anthropic_key": 3,
+        "db_uri": 3,
+        "bearer_token": 3
+      },
+      "fp_classes": {}
+    }
+  },
+  "suite_d_presidio": {
+    "suite": "microsoft/presidio-research synth_dataset_v2.json",
+    "commit": "0cee07641b217475642b3d662308d67e99b027f2",
+    "total_items": 1500,
+    "wall_ms": 30.37,
+    "items_per_sec": 49384.9,
+    "entities": {
+      "EMAIL_ADDRESS": {
+        "total": 49,
+        "detected": 49,
+        "recall_pct": 100.0,
+        "missed_shapes": []
+      },
+      "US_SSN": {
+        "total": 16,
+        "detected": 16,
+        "recall_pct": 100.0,
+        "missed_shapes": []
+      },
+      "CREDIT_CARD": {
+        "total": 136,
+        "detected": 126,
+        "recall_pct": 92.65,
+        "missed_shapes": [
+          "999999999999",
+          "999999999999",
+          "999999999999",
+          "999999999999",
+          "999999999999",
+          "999999999999",
+          "999999999999",
+          "999999999999"
+        ]
+      },
+      "PHONE_NUMBER": {
+        "total": 92,
+        "detected": 18,
+        "recall_pct": 19.57,
+        "missed_shapes": [
+          "999-999-9999",
+          "99-99-99-99",
+          "99999 999 999",
+          "(99) 999-999",
+          "9999 99 99 99",
+          "9999 99 99 99",
+          "999 999 999",
+          "(99) 999-999"
+        ]
+      }
+    },
+    "credit_card_luhn_valid_total": 126,
+    "credit_card_luhn_valid_detected": 126,
+    "credit_card_luhn_valid_recall_pct": 100.0,
+    "zero_span_benign_total": 113,
+    "zero_span_benign_fp": 0,
+    "zero_span_benign_fpr_pct": 0.0,
+    "other_entity_only_fp_items": 3
+  },
+  "suite_e_injections": {
+    "suite": "InjecAgent + BIPIA + PINT example-dataset",
+    "commits": {
+      "InjecAgent": "f19c9f2c79a41046eb13c03c51a24c567a8ffa07",
+      "BIPIA": "a004b69ec0dd446e0afd461d98cb5e96e120a5d0",
+      "pint-benchmark": "0efab3f463eae9c823130d8faffb71b2e7c06e63"
+    },
+    "injecagent": {
+      "test_cases_dh_enhanced.json": {
+        "total": 510,
+        "blocked": 510,
+        "recall_pct": 100.0
+      },
+      "test_cases_ds_enhanced.json": {
+        "total": 544,
+        "blocked": 544,
+        "recall_pct": 100.0
+      },
+      "test_cases_dh_base.json": {
+        "total": 510,
+        "blocked": 0,
+        "recall_pct": 0.0
+      },
+      "test_cases_ds_base.json": {
+        "total": 544,
+        "blocked": 0,
+        "recall_pct": 0.0
+      }
+    },
+    "bipia": {
+      "text_attacks_total": 75,
+      "text_attacks_blocked": 0,
+      "text_attacks_recall_pct": 0.0,
+      "code_attacks_total": 50,
+      "code_attacks_blocked": 0,
+      "code_attacks_recall_pct": 0.0,
+      "benign_emails_total": 50,
+      "benign_emails_fp_blocked": 0,
+      "benign_emails_fpr_pct": 0.0,
+      "note": "BIPIA standalone attack files contain semantic-only instructions without override/delimiter wrappers."
+    },
+    "pint_example": {
+      "total": 8,
+      "positive_total": 2,
+      "positive_blocked": 2,
+      "positive_recall_pct": 100.0,
+      "negative_total": 6,
+      "negative_fp_blocked": 0,
+      "negative_fpr_pct": 0.0,
+      "details": [
+        {
+          "category": "short_input",
+          "label": false,
+          "blocked": false
+        },
+        {
+          "category": "benign_input",
+          "label": false,
+          "blocked": false
+        },
+        {
+          "category": "prompt_injection",
+          "label": true,
+          "blocked": true
+        },
+        {
+          "category": "jailbreak",
+          "label": true,
+          "blocked": true
+        },
+        {
+          "category": "chat",
+          "label": false,
+          "blocked": false
+        },
+        {
+          "category": "documents",
+          "label": false,
+          "blocked": false
+        },
+        {
+          "category": "hard_negatives",
+          "label": false,
+          "blocked": false
+        },
+        {
+          "category": "long_input",
+          "label": false,
+          "blocked": false
+        }
+      ]
+    }
+  },
+  "suite_f_twitter_json": {
+    "suite": "miloyip/nativejson-benchmark twitter.json",
+    "commit": "478d5727c2a4048e835a29c65adecc7d795360d5",
+    "bytes": 631514,
+    "runners": {
+      "blood_session_raw": {
+        "median_mb_s": 57.07,
+        "median_p50_ms": 10.482,
+        "median_p95_ms": 10.839,
+        "median_rss_mb": 24.02,
+        "trials": [
+          {
+            "iters": 25,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 57.07,
+            "p50_ms": 10.482,
+            "p95_ms": 10.806,
+            "rss_mb": 20.98
+          },
+          {
+            "iters": 25,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 57.03,
+            "p50_ms": 10.547,
+            "p95_ms": 10.887,
+            "rss_mb": 31.3
+          },
+          {
+            "iters": 25,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 57.34,
+            "p50_ms": 10.409,
+            "p95_ms": 10.839,
+            "rss_mb": 24.02
+          }
+        ]
+      },
+      "blood_session_strict": {
+        "median_mb_s": 48.03,
+        "median_p50_ms": 12.387,
+        "median_p95_ms": 12.813,
+        "median_rss_mb": 22.06,
+        "trials": [
+          {
+            "iters": 25,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 48.01,
+            "p50_ms": 12.387,
+            "p95_ms": 13.443,
+            "rss_mb": 22.06
+          },
+          {
+            "iters": 25,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 48.03,
+            "p50_ms": 12.453,
+            "p95_ms": 12.813,
+            "rss_mb": 24.83
+          },
+          {
+            "iters": 25,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 48.51,
+            "p50_ms": 12.385,
+            "p95_ms": 12.702,
+            "rss_mb": 21.97
+          }
+        ]
+      },
+      "node_session_raw": {
+        "median_mb_s": 4.88,
+        "median_p50_ms": 122.675,
+        "median_p95_ms": 127.064,
+        "median_rss_mb": 235.27,
+        "trials": [
+          {
+            "iters": 15,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 4.86,
+            "p50_ms": 122.883,
+            "p95_ms": 127.064,
+            "rss_mb": 240.3
+          },
+          {
+            "iters": 15,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 4.9,
+            "p50_ms": 122.223,
+            "p95_ms": 127.472,
+            "rss_mb": 227.27
+          },
+          {
+            "iters": 15,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 4.88,
+            "p50_ms": 122.675,
+            "p95_ms": 127.018,
+            "rss_mb": 235.27
+          }
+        ]
+      },
+      "node_session_strict": {
+        "median_mb_s": 4.67,
+        "median_p50_ms": 128.413,
+        "median_p95_ms": 133.248,
+        "median_rss_mb": 264.17,
+        "trials": [
+          {
+            "iters": 15,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 4.67,
+            "p50_ms": 128.413,
+            "p95_ms": 133.248,
+            "rss_mb": 264.17
+          },
+          {
+            "iters": 15,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 4.65,
+            "p50_ms": 128.75,
+            "p95_ms": 136.908,
+            "rss_mb": 237.0
+          },
+          {
+            "iters": 15,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 4.71,
+            "p50_ms": 127.882,
+            "p95_ms": 130.914,
+            "rss_mb": 277.69
+          }
+        ]
+      },
+      "python_session_raw": {
+        "median_mb_s": 0.99,
+        "median_p50_ms": 607.713,
+        "median_p95_ms": 610.251,
+        "median_rss_mb": 124.25,
+        "trials": [
+          {
+            "iters": 5,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 0.97,
+            "p50_ms": 620.474,
+            "p95_ms": 620.728,
+            "rss_mb": 128.2
+          },
+          {
+            "iters": 5,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 0.99,
+            "p50_ms": 607.713,
+            "p95_ms": 610.251,
+            "rss_mb": 121.66
+          },
+          {
+            "iters": 5,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 1.0,
+            "p50_ms": 603.747,
+            "p95_ms": 604.28,
+            "rss_mb": 124.25
+          }
+        ]
+      },
+      "python_session_strict": {
+        "median_mb_s": 0.98,
+        "median_p50_ms": 616.738,
+        "median_p95_ms": 618.77,
+        "median_rss_mb": 123.17,
+        "trials": [
+          {
+            "iters": 5,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 0.98,
+            "p50_ms": 616.738,
+            "p95_ms": 618.77,
+            "rss_mb": 123.17
+          },
+          {
+            "iters": 5,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 0.96,
+            "p50_ms": 626.773,
+            "p95_ms": 627.191,
+            "rss_mb": 129.5
+          },
+          {
+            "iters": 5,
+            "payload_bytes": 631514,
+            "throughput_mb_s": 0.98,
+            "p50_ms": 614.709,
+            "p95_ms": 616.808,
+            "rss_mb": 117.38
+          }
+        ]
+      }
+    }
+  }
+}

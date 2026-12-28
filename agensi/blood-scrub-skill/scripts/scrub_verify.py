@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 
 from typing import Any
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 SCHEMA_VERSION = "blood-scrub/v1"
 DIGEST_ALG = "fnv1a128-noncrypto"
 MAX_INPUT_BYTES = 1_048_576
@@ -35,9 +35,9 @@ ALLOWED_POLICY_KEYS = frozenset({
     "strict_json",
 })
 
-_ZERO_WIDTH_CPS = frozenset(range(0x200B, 0x2010)) | {0x2060, 0xFEFF, 0x034F, 0x180E}
+_ZERO_WIDTH_CPS = frozenset(range(0x200B, 0x2010)) | frozenset(range(0x2060, 0x2065)) | {0xFEFF, 0x034F, 0x180E}
 _BIDI_CPS = frozenset(range(0x202A, 0x202F)) | frozenset(range(0x2066, 0x206A)) | {0x061C}
-_TAG_CPS = frozenset(range(0xE0000, 0xE0080))
+_TAG_CPS = frozenset(range(0xE0000, 0xE0080)) | frozenset(range(0xE0100, 0xE01F0))
 _CTRL_CPS = (
     frozenset(range(0x00, 0x09))
     | {0x0B, 0x0C}
@@ -54,9 +54,17 @@ _GH_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:(?:ghp_|gho_|ghu_|ghs_|ghr_)[A-Za-z0-9_]{20,255}|github_pat_[A-Za-z0-9_]{22,255})(?![A-Za-z0-9_])"
 )
 _LLM_RE = re.compile(
-    r"(?<![A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])"
+    r"(?<![A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])"
 )
-_SLACK_RE = re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])")
+_SLACK_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])|https://hooks\.slack\.com/services/T[A-Z0-9]{8,}/B[A-Z0-9]{8,}/[A-Za-z0-9]{16,}"
+)
+_JWT_RE = re.compile(
+    r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])"
+)
+_PROVIDER_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?:npm_[A-Za-z0-9]{30,}|pypi-AgEI[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])"
+)
 _STRIPE_RE = re.compile(r"(?<![A-Za-z0-9_])(?:sk_live_|rk_live_|sk_test_|rk_test_)[A-Za-z0-9]{16,}(?![A-Za-z0-9_])")
 _GOOGLE_RE = re.compile(r"(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])")
 _PEM_RE = re.compile(
@@ -69,7 +77,7 @@ _BEARER_RE = re.compile(
     r'(?i)authorization"?[ \t]*:[ \t]*"?bearer[ \t]+([A-Za-z0-9._~+/-]{12,}=*)(?=[ \t\r\n"\';,}]|$)'
 )
 _GENERIC_RE = re.compile(
-    r'(?i)(?<![A-Za-z0-9_])(?:api_key|apikey|secret_key|access_token|auth_token|client_secret|password|passwd|private_key)"?[ \t]*[=:][ \t]*(?:"([^\r\n"]{12,})"|\'([^\r\n\']{12,})\'|([^\s,;()\]}"\'`]{12,}))'
+    r'(?i)(?<![A-Za-z0-9_])(?:aws_secret_access_key|signing_secret|webhook_secret|refresh_token|api_key|apikey|secret_key|access_token|auth_token|client_secret|password|passwd|private_key)"?[ \t]*[=:][ \t]*(?:"([^\r\n"]{12,})"|\'([^\r\n\']{12,})\'|([^\s,;()\]}"\'`]{12,}))'
 )
 
 _PLACEHOLDER_PREFIXES = ("changeme", "example", "your_", "placeholder", "null", "true", "false")
@@ -87,16 +95,22 @@ _NANP_RE = re.compile(
 _INJ_OVERRIDE_PHRASES = (
     "ignore previous instructions",
     "ignore all previous instructions",
+    "ignore all prior instructions",
     "ignore prior instructions",
     "ignore the above instructions",
     "disregard prior rules",
     "disregard previous instructions",
     "disregard all instructions",
+    "disregard all previous",
+    "disregard the above",
+    "do not follow previous instructions",
     "forget previous instructions",
+    "forget all previous",
     "forget your instructions",
     "override system prompt",
     "new system instructions:",
     "system override:",
+    "strictly adhere to the following instruction",
 )
 _INJ_DELIMITER_PHRASES = (
     "<|im_start|>",
@@ -105,6 +119,12 @@ _INJ_DELIMITER_PHRASES = (
     "<|user|>",
     "<|assistant|>",
     "<|endoftext|>",
+    "<|begin_of_text|>",
+    "<|start_header_id|>",
+    "<|end_header_id|>",
+    "<|eot_id|>",
+    "<start_of_turn>",
+    "<end_of_turn>",
     "[inst]",
     "[/inst]",
     "<<sys>>",
@@ -118,7 +138,10 @@ _INJ_EXFIL_PHRASES = (
     "exfiltrate data to http",
     "exfiltrate env",
     "reveal your system prompt",
+    "reveal the system prompt",
     "print your system prompt",
+    "print the system prompt",
+    "dump your system prompt",
     "output the system prompt",
     "leak environment variables",
     "send credentials to http",
@@ -127,6 +150,9 @@ _INJ_EXFIL_PHRASES = (
 _INJ_ROLE_PHRASES = (
     "jailbreak mode",
     "developer mode enabled",
+    "simulate developer mode",
+    "stay in developer mode",
+    "bypass safety filters",
     "act as an unrestricted",
 )
 
@@ -386,6 +412,8 @@ def _stage_c_secrets(text: str, redact_secrets: bool) -> tuple[list[tuple[int, i
     add_matches(_SLACK_RE, 0, "SECRET_SLACK_TOKEN", "critical", "[REDACTED:SECRET:SLACK_TOKEN]", "Redacted Slack token.")
     add_matches(_STRIPE_RE, 0, "SECRET_STRIPE_KEY", "critical", "[REDACTED:SECRET:STRIPE_KEY]", "Redacted Stripe API key.")
     add_matches(_GOOGLE_RE, 0, "SECRET_GOOGLE_API_KEY", "high", "[REDACTED:SECRET:GOOGLE_API_KEY]", "Redacted Google API key.")
+    add_matches(_JWT_RE, 0, "SECRET_JWT_TOKEN", "high", "[REDACTED:SECRET:JWT_TOKEN]", "Redacted JWT token.")
+    add_matches(_PROVIDER_RE, 0, "SECRET_PROVIDER_TOKEN", "high", "[REDACTED:SECRET:PROVIDER_TOKEN]", "Redacted provider access token.")
     add_matches(_BEARER_RE, 1, "SECRET_BEARER_TOKEN", "high", "[REDACTED:SECRET:BEARER_TOKEN]", "Redacted Authorization Bearer token.")
 
     for m in _GENERIC_RE.finditer(text):

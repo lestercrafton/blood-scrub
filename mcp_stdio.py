@@ -17,7 +17,7 @@ import time
 from typing import Any
 
 SERVER_NAME = "blood-scrub"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.2.0"
 MAX_LINE_BYTES = 1_048_576
 MAX_BACKEND_LINE_BYTES = 4_194_304
 MAX_JSON_DEPTH = 128
@@ -39,6 +39,12 @@ _PATH_LIKE_RE = re.compile(r"(?:[A-Za-z]:)?(?:[/\\][^/\s\"']+){2,}")
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "scrub_payload",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "description": (
             "Scrub untrusted inline text or JSON for secrets, synthetic PII, Unicode smuggling, "
             "prompt injections, and optional strict RFC 8259 JSON structure, returning sanitized "
@@ -82,6 +88,12 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "scan_payload",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "description": (
             "Scan untrusted inline text or JSON without returning scrubbed text, emitting a "
             "blood-scrub/v1 decision (ALLOW, REDACTED, or BLOCKED) and non-leaking findings."
@@ -108,6 +120,12 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "scrub_policy_check",
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
         "description": (
             "Evaluate untrusted inline text or JSON against an explicit ScrubPolicy object "
             "(max_bytes, max_json_depth, block_on_secret/pii/smuggling/injection, strict_json)."

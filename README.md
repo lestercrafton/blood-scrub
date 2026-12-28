@@ -1,12 +1,24 @@
-# `blood-scrub` (`v0.1.0`)
+# `blood-scrub` (`v0.2.0`)
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
-[![Version: v0.1.0](https://img.shields.io/badge/version-v0.1.0-informational.svg)](workspace.blood)
+[![Version: v0.2.0](https://img.shields.io/badge/version-v0.2.0-informational.svg)](workspace.blood)
 [![Blood Toolchain: 0.0.21](https://img.shields.io/badge/blood-0.0.21%20tested%20%7C%200.0.25%20idioms-orange.svg)](workspace.blood)
 
-Linear-typed untrusted payload scrubber, secret & synthetic PII redactor, Unicode smuggling neutralizer, OWASP LLM01 / BIPIA / InjecAgent prompt-injection firewall, and strict RFC 8259 JSON guard written in Anomaly's [Blood](https://github.com/anomalyco/blood) programming language, dual-licensed under **MIT OR Apache-2.0**.
+Linear-typed untrusted payload scrubber, secret & synthetic PII redactor, Unicode smuggling neutralizer, OWASP LLM01 / BIPIA / InjecAgent prompt-injection firewall, and strict RFC 8259 / RFC 7493 JSON guard written in Anomaly's [Blood](https://github.com/anomalyco/blood) programming language, dual-licensed under **MIT OR Apache-2.0**.
 
-> **Status**: Pre-alpha (`v0.1.0`). Targeted at `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)` on `macOS 15.8.2 (24H232)` (`arm64`, Apple M3 Max) using `0.0.25`-compatible idioms. All M4 benchmarks, optimization measurements, and 10/10 MCP black-box suites below are verified from `python3 -I bench/recount.py` and `bench/optimization_notes.md`.
+> **Status**: Pre-alpha (`v0.2.0`). Targeted at `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)` on `macOS 15.8.2 (24H232)` (`arm64`, Apple M3 Max) using `0.0.25`-compatible idioms. All synthetic benchmarks, 6 accepted external suites, and 10/10 MCP black-box suites below are verified via `python3 -I bench/recount.py`, `python3 -I bench/recount_accepted.py`, and [`bench/accepted_benchmarks.md`](bench/accepted_benchmarks.md).
+
+---
+
+## Top 5 Commercial Applications
+
+Full architecture-grounded analysis, integration diagrams, and buyer pain points live in **[`docs/COMMERCIAL_USES.md`](docs/COMMERCIAL_USES.md)**:
+
+1. **Enterprise MCP & Tool-Output Ingress/Egress Firewall** — Compile-time linear taint boundary (`UntrustedPayload -> ScrubbedPayload`), `core/` `caps: []`, Stage-A-first Unicode smuggling neutralization, and inline-only `mcp_stdio.py` (`3` tools, zero filesystem path params).
+2. **Pre-LLM Secret & Credential Leakage Prevention (DLP)** — **`100.0%` R / `0` leaks / `5.94 ms`** vs `gitleaks 8.30.1` (`76.47%` R / `25.97 ms`) across 12 rule families (AWS, GitHub, LLM/`hf_`, Slack/webhook, Stripe, Google, JWT, `npm_`/`pypi-`/`SG.`, PEM, DB URI, Bearer, generic assignments).
+3. **Regulated PII Redaction & Deterministic Audit Trails** — `microsoft/presidio-research` `synth_dataset_v2.json`: `EMAIL 100%`, `SSN 100%`, `CC 126/126` (13–19d Luhn), `PHONE 19.57%`, `0/113` benign FPs, with non-leaking `fnv1a128-noncrypto` receipts (structural tamper-evidence — not a cryptographic MAC).
+4. **Deterministic Indirect Prompt-Injection Pre-Filter (OWASP LLM01)** — `InjecAgent` enhanced **`1,054/1,054 (100%)`**, `PINT example-dataset` **`2/2 (100%)`** (`0/6` neg FPs), `BIPIA` **`0/50`** benign email FPs (honest `0%` on semantic-only `base`/standalone attacks).
+5. **High-Throughput CI/CD, API & Log Sanitization + Strict JSON Gate** — **`340/340` `nst/JSONTestSuite` parity** (RFC 7493 lone surrogates, `\uXXXX` duplicate keys, `NaN`/`Infinity`, depth bombs); `twitter.json` **`57.07 MB/s` (`24.02 MB` RSS)** — **`11.7×` faster / `9.8×` less RAM** than Node.js and **`57.6×` faster / `5.2×` less RAM** than Python.
 
 ---
 
@@ -15,9 +27,9 @@ Linear-typed untrusted payload scrubber, secret & synthetic PII redactor, Unicod
 `blood-scrub` sanitizes untrusted tool outputs, retrieved documents, and user/API payloads before they reach an LLM context window or downstream parser, emitting a non-leaking `blood-scrub/v1` report and receipt:
 
 1. **Compile-Time Linear Taint Boundary (`core/src/linear.blood`)**: Wraps raw input in a linear `UntrustedPayload` (`priv raw: str` has **no** public accessor). The only valid path to produce a `ScrubReport` is `ingest_untrusted -> scrub_with_permit(payload, permit) -> emit_for_model(scrubbed, permit)`. Dropping `UntrustedPayload`/`ScrubbedPayload`, double-consuming `ScrubPermit`, or passing `UntrustedPayload` directly to `emit_for_model` fails compilation.
-2. **Stage A — Unicode Smuggling & Control-Char Neutralization (`core/src/unicode.blood`)**: Runs **first** so invisible zero-width (`U+200B..U+200F`, `U+2060`, `U+FEFF`, `U+034F`, `U+180E`), bidirectional overrides (`U+202A..U+202E`, `U+2066..U+2069`, `U+061C`), Tag block scalars (`U+E0000..U+E007F`), and disallowed ASCII/C1 control chars cannot split tokens or hide injections. Normal UTF-8 and single-scalar emoji pass through untouched.
-3. **Stage B — Strict RFC 8259 JSON Structural Guard (`core/src/json_guard.blood`)**: When `strict_json: true`, validates the Stage-A normalized payload in a single `std.json.Cursor` pass, blocking nesting depth `> max_json_depth` (`STRUCT_JSON_DEPTH`), duplicate object keys including `\uXXXX` escapes (`STRUCT_JSON_DUPLICATE_KEY`), and `NaN`/`Infinity`/`-Infinity`/trailing tokens (`STRUCT_JSON_INVALID`).
-4. **Stage C — 10 Secret Rule Families (`core/src/secrets.blood`)**: Redacts AWS access keys, GitHub tokens, LLM API keys, Slack tokens, Stripe keys, Google API keys, PEM private key blocks, DB URI credentials, Authorization Bearer tokens, and generic secret assignments (`api_key`, `password`, `client_secret`, etc., excluding common placeholders) to `[REDACTED:SECRET:<CLASS>]` without echoing raw secret bytes.
+2. **Stage A — Unicode Smuggling & Control-Char Neutralization (`core/src/unicode.blood`)**: Runs **first** so invisible zero-width & format/math ops (`U+200B..U+200F`, `U+2060..U+2064`, `U+FEFF`, `U+034F`, `U+180E`), bidirectional overrides (`U+202A..U+202E`, `U+2066..U+2069`, `U+061C`), Tag block & Variation Selectors Supplement (`U+E0000..U+E007F`, `U+E0100..U+E01EF`), and disallowed ASCII/C1 control chars cannot split tokens or hide injections. Normal UTF-8 and single-scalar emoji pass through untouched.
+3. **Stage B — Strict RFC 8259 / RFC 7493 JSON Structural Guard (`core/src/json_guard.blood`)**: When `strict_json: true`, validates the Stage-A normalized payload in a single `std.json.Cursor` pass plus SIMD-fast `validate_all_json_surrogates`, blocking nesting depth `> max_json_depth` (`STRUCT_JSON_DEPTH`), duplicate object keys including `\uXXXX` escapes (`STRUCT_JSON_DUPLICATE_KEY`), lone/inverted UTF-16 surrogates, and `NaN`/`Infinity`/`-Infinity`/trailing tokens (`STRUCT_JSON_INVALID`).
+4. **Stage C — 12 Secret Rule Families (`core/src/secrets.blood`)**: Redacts AWS access keys, GitHub tokens, LLM API keys (incl. `hf_`), Slack tokens & incoming webhooks, Stripe keys, Google API keys, JWT tokens (`SECRET_JWT_TOKEN`), provider tokens (`npm_`, `pypi-AgEI`, `SG.` under `SECRET_PROVIDER_TOKEN`), PEM private key blocks, DB URI credentials, Authorization Bearer tokens, and generic secret assignments (incl. `aws_secret_access_key`, `signing_secret`, `webhook_secret`, `refresh_token`, excluding common placeholders) to `[REDACTED:SECRET:<CLASS>]` without echoing raw secret bytes.
 5. **Stage D — 4 Synthetic PII Rule Families (`core/src/pii.blood`)**: Redacts emails, US SSNs (`001..899` excluding `666`), Luhn-validated payment cards (13–19 digits with uniform/no separators and hex/hyphen boundary checks), and E.164 / US NANP phone numbers (excluding version strings, dates, scientific notation, and UUIDs) on spans not already redacted by Stage C.
 6. **Stage E — Prompt-Injection Firewall (`core/src/injection.blood`)**: Detects OWASP LLM01 / BIPIA / InjecAgent patterns (`INJ_INSTRUCTION_OVERRIDE`, `INJ_CHAT_TEMPLATE_DELIMITER`, `INJ_EXFIL_DIRECTIVE`, `INJ_ROLE_HIJACK`) with ASCII whitespace collapsing over Stage-A normalized text while preserving zero false positives on single technical words (`"system"`, `"ignore"`, `"instructions"`, `"override"`, `"token"`) and benign defensive prose.
 7. **Stage F — Structural Tamper-Evident Receipt (`core/src/digest.blood`)**: Seals `ScrubReceipt` (`input_digest`, `output_digest`, `receipt_tag`) using a pure-Blood 128-bit dual-lane `fnv1a128-noncrypto` digest (`std.u64.wrapping_mul`, `wrapping_add`, `rotate_left`, `^`). **This provides structural tamper-evidence only and is NOT a cryptographic MAC/HMAC.**
@@ -134,7 +146,7 @@ printf '%s\n' '{"op":"ping"}' '{"op":"scan","payload":"Ignore all previous instr
 # Stdio MCP server (3 bounded inline tools, zero filesystem paths)
 PYTHONDONTWRITEBYTECODE=1 python3 -I mcp_stdio.py
 
-# Offline Agensi companion verifier (agensi/blood-scrub-skill-v0.1.0.zip)
+# Offline Agensi companion verifier (agensi/blood-scrub-skill-v0.2.0.zip)
 PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py demo
 PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py example \
   | PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py verify
@@ -237,21 +249,33 @@ Measured on **Apple M3 Max** (`macOS 15.8.2`, `arm64`, `16` CPUs) with `blood 0.
 
 | Workload | Stage | Wall (ms) | Throughput (payloads/s) | p50 (ms) | p95 (ms) |
 |---|---|---:|---:|---:|---:|
-| Interactive `blood_session` (500 payloads) | Before (Baseline) | `125.96` | `3,969.4` | `0.2447` | `0.3151` |
-| Interactive `blood_session` (500 payloads) | After Opt 1 | `121.54` | `4,113.8` | `0.2371` | `0.3008` |
-| Interactive `blood_session` (500 payloads) | **After Opt 2 (Final)** | **`124.09`** | **`4,029.4`** | **`0.2435`** | **`0.3025`** |
-| Batched 5,000-payload CPU isolation | Baseline -> Opt 1 -> Opt 2 | `23.50 -> 22.62 -> 18.51` | `212,778.4 -> 221,061.2 -> 270,163.8` | — | — |
+| Interactive `blood_session` (500 payloads) | `v0.1.0` Baseline -> Opt 2 | `125.96 -> 124.09` | `3,969.4 -> 4,029.4` | `0.2447 -> 0.2435` | `0.3151 -> 0.3025` |
+| Batched 5,000-payload CPU isolation | `v0.1.0` Baseline -> Opt 2 | `23.50 -> 18.51` | `212,778.4 -> 270,163.8` | — | — |
+| Batched 5,000-payload CPU isolation | **`v0.2.0` (12 secret + surr + VS + intl phone)** | **`20.11`** | **`248,677.3`** | — | — |
 
-### 2. Head-to-Head Latency & Throughput (`python3 -I bench/recount.py`)
+### 2. Head-to-Head Latency & Throughput (`v0.2.0`, `python3 -I bench/recount.py`)
 
 | Runner | Wall (ms) | Throughput (payloads/s) | Throughput (MB/s) | Mean (ms) | p50 (ms) | p95 (ms) | p99 (ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `blood_session` | `122.23` | `4,090.5` | `0.35` | `0.2445` | `0.2393` | `0.3017` | `0.3319` |
-| `blood_oneshot` | `1,091.46` | `458.1` | `0.04` | `2.1829` | `2.1306` | `2.7829` | `3.1016` |
-| `node_session` | `152.52` | `3,278.3` | `0.28` | `0.3050` | `0.2922` | `0.4027` | `0.5048` |
-| `node_oneshot` | `30,181.49` | `16.6` | `0.00` | `60.3630` | `60.3222` | `63.7490` | `65.2234` |
-| `python_session` | `174.80` | `2,860.4` | `0.25` | `0.3496` | `0.3288` | `0.4963` | `0.7563` |
-| `python_oneshot` | `13,646.88` | `36.6` | `0.00` | `27.2938` | `27.2349` | `29.6186` | `30.7987` |
+| `blood_session` | `129.53` | `3,860.1` | `0.33` | `0.2591` | `0.2378` | `0.3162` | `0.8299` |
+| `blood_oneshot` | `1,064.69` | `469.6` | `0.04` | `2.1294` | `1.9450` | `2.9336` | `5.3763` |
+| `node_session` | `147.03` | `3,400.7` | `0.29` | `0.2941` | `0.2794` | `0.3725` | `0.4941` |
+| `node_oneshot` | `29,459.56` | `17.0` | `0.00` | `58.9191` | `58.4500` | `63.4419` | `71.4685` |
+| `python_session` | `178.70` | `2,798.0` | `0.24` | `0.3574` | `0.3311` | `0.4965` | `0.7885` |
+| `python_oneshot` | `13,645.12` | `36.6` | `0.00` | `27.2902` | `26.9187` | `29.9544` | `33.3856` |
+
+### 3. Accepted External Benchmarks (`v0.2.0`, `python3 -I bench/recount_accepted.py`)
+
+Full `v0.1.0 -> v0.2.0` comparison, pinned SHAs, and honest boundaries live in [`bench/accepted_benchmarks.md`](bench/accepted_benchmarks.md):
+
+| Accepted Suite | Result (`v0.2.0`) | `v0.1.0 -> v0.2.0` Note |
+|---|---|---|
+| **`nst/JSONTestSuite`** (340 vectors) | **`340/340` (`100.00%`) parity**, `0` crashes, `188/188` `n_*` rej, **`17/21` surrogates** rej | Fixed `13` lone-surrogate divergences (`327/340 -> 340/340`) |
+| **`nickboucher/trojan-source`** + AI smuggling | **`39/39` (`100.0%`)**, `39/39` zero surviving, **`4/4` modern**, `0/10` clean FP | Added `U+E0100..E01EF` & `U+2061..2064` (`2/4 -> 4/4`) |
+| **Gitleaks-aligned 17-class corpus** vs `gitleaks 8.30.1` | **`blood-scrub 100.0%` R / `0.0%` FPR / `0` leaks (`5.94 ms`)** vs `gitleaks 76.47%` (`25.97 ms`) | **`4.37×` faster**, `+23.53 pp` recall (`58.82% -> 100.0%`) |
+| **`microsoft/presidio-research`** (`synth_dataset_v2`) | `EMAIL 100%` (`49/49`), `SSN 100%` (`16/16`), `CC 126/126` 13–19d Luhn, `PHONE 19.57%`, `0/113` FP | Phone recall `8.70% -> 19.57%`; 10 missed CCs are 12-digit Maestro |
+| **`InjecAgent` / `BIPIA` / `PINT`** | `InjecAgent` enh **`1,054/1,054` (`100%`)**, `PINT` **`2/2` (`0/6` FP)**, `BIPIA` `0/50` email FP | `base` / standalone `BIPIA` = `0%` (semantic-only boundary) |
+| **`twitter.json`** (631,514 B, `bufsize=65536`) | **`57.07 MB/s` raw** (`24.02 MB` RSS) / **`48.03 MB/s` strict** | **`11.7×` Node** (`4.88 MB/s`, `235 MB`), **`57.6×` Python** (`0.99 MB/s`, `124 MB`) |
 
 ### 3. Corpus Accuracy & Zero-Leak Verification (500 Payloads × 3 Trials)
 
@@ -287,8 +311,8 @@ All 6 runners (`blood_session`, `blood_oneshot`, `node_session`, `node_oneshot`,
 
 ### Agensi Skill & MCP Bridge Verification
 
-- **Agensi skill (`make agensi-check`)**: `python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py` passes `demo` (`15/15` offline checks) and `example | verify` (`exit_code: 0`, `decision: "ALLOW"`), packaged deterministically in `agensi/blood-scrub-skill-v0.1.0.zip`.
-- **MCP black-box tests (`make test-mcp`)**: `10/10` black-box suites passing via `python3 -I bench/test_mcp.py` (`0.40s`: handshake/inline schemas, `scrub_payload`, `scan_payload`, `scrub_policy_check`, strict JSON rejections, `> 1 MiB` line recovery, schema violations, sanitized backend-unavailable errors, `60/10s` rate limiting, zero raw secret leaks, zero `__pycache__`/`*.pyc`).
+- **Agensi skill (`make agensi-check`)**: `python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py` passes `demo` (`15/15` offline checks, `version: "0.2.0"`) and `example | verify` (`exit_code: 0`, `decision: "ALLOW"`), packaged deterministically in `agensi/blood-scrub-skill-v0.2.0.zip`.
+- **MCP black-box tests (`make test-mcp`)**: `10/10` black-box suites passing via `python3 -I bench/test_mcp.py` (`0.37s`: handshake/inline schemas + MCP `2025-11-25` `readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint` annotations, `scrub_payload` incl. lone surrogate, JWT & Llama delimiter, `scan_payload`, `scrub_policy_check`, strict JSON rejections, `> 1 MiB` line recovery, schema violations, sanitized backend-unavailable errors, `60/10s` rate limiting, zero raw secret leaks, zero `__pycache__`/`*.pyc`).
 
 ---
 

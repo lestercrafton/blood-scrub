@@ -276,12 +276,13 @@ priv fn try_match_phone_at(data: [u8], i: u64, n: u64) -> Option<u64> {
         if i + 1u64 >= n {
             return .None
         }
-        // Check +1<sep>NANP first if data[i+1] == '1' and data[i+2] is sep
-        if data[i + 1u64] == 49u8 && i + 2u64 < n && is_nanp_sep(data[i + 2u64]) {
-            let lead_sep = data[i + 2u64]
-            let p = i + 3u64
+        // Check +1<sep>NANP or +1(NXX)NXX-XXXX
+        if data[i + 1u64] == 49u8 && i + 2u64 < n && (is_nanp_sep(data[i + 2u64]) || data[i + 2u64] == 40u8) {
+            let has_lead_sep = is_nanp_sep(data[i + 2u64])
+            let lead_sep = if has_lead_sep { data[i + 2u64] } else { 45u8 }
+            let p = if has_lead_sep { i + 3u64 } else { i + 2u64 }
             if p < n && data[p] == 40u8 {
-                // +1<sep>(NXX)[ \t]*NXX<sep2>XXXX
+                // +1[sep](NXX)[ \t]*NXX<sep2>XXXX
                 if p + 5u64 <= n && is_nanp_lead_digit(data[p + 1u64]) && is_digit(data[p + 2u64]) && is_digit(data[p + 3u64]) && data[p + 4u64] == 41u8 {
                     let q = p + 5u64
                     while q < n && (data[q] == 32u8 || data[q] == 9u8) {
@@ -325,18 +326,47 @@ priv fn try_match_phone_at(data: [u8], i: u64, n: u64) -> Option<u64> {
                     return .Some(end)
                 }
             }
-            return .None
+            // Fall through to international '+' E.164 separated parser
         }
 
-        // E.164: +[1-9][0-9]{7,14}
+        // E.164: +[1-9][0-9]{7,14} or international separated +[1-9]...(8..15 digits)
         if data[i + 1u64] >= 49u8 && data[i + 1u64] <= 57u8 {
             let p = i + 2u64
-            while p < n && is_digit(data[p]) {
-                p = p + 1u64
+            let dig_count: u64 = 1u64
+            let sep_seen = false
+            let sep_char: u8 = 0u8
+            let prev_was_sep = false
+            while p < n && dig_count <= 15u64 {
+                let c = data[p]
+                if is_digit(c) {
+                    dig_count = dig_count + 1u64
+                    prev_was_sep = false
+                    p = p + 1u64
+                } else if !prev_was_sep && (c == 32u8 || c == 45u8 || c == 46u8) && p + 1u64 < n && (is_digit(data[p + 1u64]) || data[p + 1u64] == 40u8) {
+                    if sep_char == 0u8 {
+                        sep_char = c
+                    } else if sep_char != c {
+                        break
+                    }
+                    sep_seen = true
+                    prev_was_sep = true
+                    p = p + 1u64
+                } else if c == 40u8 && dig_count <= 3u64 && p + 2u64 < n && is_digit(data[p + 1u64]) && data[p + 2u64] == 41u8 {
+                    dig_count = dig_count + 1u64
+                    sep_seen = true
+                    prev_was_sep = false
+                    p = p + 3u64
+                } else {
+                    break
+                }
             }
-            let total_digits = p - (i + 1u64)
-            if total_digits >= 8u64 && total_digits <= 15u64 {
-                if p == n || !is_phone_right_bad_e164(data[p]) {
+            if dig_count >= 8u64 && dig_count <= 15u64 {
+                let bad_r = if sep_seen {
+                    p < n && is_phone_right_bad_nanp(data[p])
+                } else {
+                    p < n && is_phone_right_bad_e164(data[p])
+                }
+                if !bad_r {
                     return .Some(p)
                 }
             }
@@ -370,7 +400,49 @@ priv fn try_match_phone_at(data: [u8], i: u64, n: u64) -> Option<u64> {
         return .None
     }
 
-    // Case 3: NXX<sep>NXX<sep>XXXX (uniform sep)
+    // Case 3: NXX<sep>NXX<sep>XXXX (uniform sep) or 1(-| )NXX(-| )NXX(-| )XXXX (exclude '.' to avoid dotted version/OID FPs)
+    if b == 49u8 && i + 14u64 <= n && (data[i + 1u64] == 45u8 || data[i + 1u64] == 32u8) {
+        let sep = data[i + 1u64]
+        let p = i + 2u64
+        if data[p] == 40u8 && p + 5u64 <= n && is_nanp_lead_digit(data[p + 1u64]) && is_digit(data[p + 2u64]) && is_digit(data[p + 3u64]) && data[p + 4u64] == 41u8 {
+            let q = p + 5u64
+            while q < n && (data[q] == 32u8 || data[q] == 9u8) {
+                q = q + 1u64
+            }
+            if q + 8u64 <= n
+                && is_nanp_lead_digit(data[q])
+                && is_digit(data[q + 1u64])
+                && is_digit(data[q + 2u64])
+                && is_nanp_sep(data[q + 3u64])
+                && is_digit(data[q + 4u64])
+                && is_digit(data[q + 5u64])
+                && is_digit(data[q + 6u64])
+                && is_digit(data[q + 7u64])
+            {
+                let end = q + 8u64
+                if end == n || !is_phone_right_bad_nanp(data[end]) {
+                    return .Some(end)
+                }
+            }
+        } else if is_nanp_lead_digit(data[p])
+            && is_digit(data[p + 1u64])
+            && is_digit(data[p + 2u64])
+            && data[p + 3u64] == sep
+            && is_nanp_lead_digit(data[p + 4u64])
+            && is_digit(data[p + 5u64])
+            && is_digit(data[p + 6u64])
+            && data[p + 7u64] == sep
+            && is_digit(data[p + 8u64])
+            && is_digit(data[p + 9u64])
+            && is_digit(data[p + 10u64])
+            && is_digit(data[p + 11u64])
+        {
+            let end = p + 12u64
+            if end == n || !is_phone_right_bad_nanp(data[end]) {
+                return .Some(end)
+            }
+        }
+    }
     if is_nanp_lead_digit(b) && i + 12u64 <= n {
         let sep = data[i + 3u64]
         if is_nanp_sep(sep)
@@ -475,7 +547,7 @@ pub fn scan_pii_bytes_scratch(data: [u8], excluded: Vec<TextEdit>, mut cc_digits
                 .None => {},
             }
 
-            if b >= 50u8 {
+            if b >= 49u8 {
                 match try_match_phone_at(data, i, n) {
                     .Some(pe) => {
                         if !overlaps_any_edit(excluded, i, pe) && !overlaps_any_edit(edits, i, pe) {

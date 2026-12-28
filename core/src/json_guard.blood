@@ -241,6 +241,126 @@ pub fn decode_policy_cursor(mut cur: std.json.Cursor, src: [u8]) -> ScrubPolicy 
     pol
 }
 
+priv fn hex_val(b: u8) -> Option<u32> {
+    if b >= 48u8 && b <= 57u8 {
+        .Some((b - 48u8).to_u32())
+    } else if b >= 65u8 && b <= 70u8 {
+        .Some((b - 55u8).to_u32())
+    } else if b >= 97u8 && b <= 102u8 {
+        .Some((b - 87u8).to_u32())
+    } else {
+        .None
+    }
+}
+
+priv fn parse_hex4_u16(src: [u8], pos: u64, end: u64) -> Option<u32> {
+    if pos + 4u64 > end {
+        return .None
+    }
+    let h0 = match hex_val(src[pos]) { .Some(v) => v, .None => return .None }
+    let h1 = match hex_val(src[pos + 1u64]) { .Some(v) => v, .None => return .None }
+    let h2 = match hex_val(src[pos + 2u64]) { .Some(v) => v, .None => return .None }
+    let h3 = match hex_val(src[pos + 3u64]) { .Some(v) => v, .None => return .None }
+    .Some((h0 << 12u32) | (h1 << 8u32) | (h2 << 4u32) | h3)
+}
+
+priv fn validate_json_str_surrogates(src: [u8], start: u64, end: u64) fails { ScrubError } {
+    if start >= end {
+        return
+    }
+    let first_bs = std.bytes.find_byte(src, start, end, 92u8)
+    if first_bs >= end {
+        return
+    }
+    let p = first_bs
+    while p < end {
+        let bs = std.bytes.find_byte(src, p, end, 92u8)
+        if bs >= end || bs + 1u64 >= end {
+            return
+        }
+        let esc = src[bs + 1u64]
+        if esc == 117u8 {
+            match parse_hex4_u16(src, bs + 2u64, end) {
+                .Some(u1) => {
+                    if u1 >= 55296u32 && u1 <= 56319u32 {
+                        let low_start = bs + 6u64
+                        if low_start + 6u64 > end || src[low_start] != 92u8 || src[low_start + 1u64] != 117u8 {
+                            fail ScrubError.InvalidJson {
+                                detail: "lone or invalid UTF-16 surrogate escape",
+                                offset: bs,
+                            }
+                        }
+                        match parse_hex4_u16(src, low_start + 2u64, end) {
+                            .Some(u2) => {
+                                if u2 < 56320u32 || u2 > 57343u32 {
+                                    fail ScrubError.InvalidJson {
+                                        detail: "lone or invalid UTF-16 surrogate escape",
+                                        offset: bs,
+                                    }
+                                }
+                            },
+                            .None => {
+                                fail ScrubError.InvalidJson {
+                                    detail: "lone or invalid UTF-16 surrogate escape",
+                                    offset: bs,
+                                }
+                            },
+                        }
+                        p = low_start + 6u64
+                    } else if u1 >= 56320u32 && u1 <= 57343u32 {
+                        fail ScrubError.InvalidJson {
+                            detail: "lone UTF-16 low surrogate escape",
+                            offset: bs,
+                        }
+                    } else {
+                        p = bs + 6u64
+                    }
+                },
+                .None => {
+                    p = bs + 2u64
+                },
+            }
+        } else {
+            p = bs + 2u64
+        }
+    }
+}
+
+pub fn validate_all_json_surrogates(src: [u8]) fails { ScrubError } {
+    let n = src.len()
+    if n == 0u64 {
+        return
+    }
+    if std.bytes.find_byte(src, 0u64, n, 92u8) >= n {
+        return
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let q = std.bytes.find_byte(src, i, n, 34u8)
+        if q >= n {
+            return
+        }
+        let s_start = q + 1u64
+        let p = s_start
+        let s_end = n
+        while p < n {
+            let next_q_or_bs = std.bytes.find_byte2(src, p, n, 34u8, 92u8)
+            if next_q_or_bs >= n {
+                s_end = n
+                break
+            }
+            if src[next_q_or_bs] == 92u8 {
+                p = if next_q_or_bs + 2u64 <= n { next_q_or_bs + 2u64 } else { n }
+            } else {
+                s_end = next_q_or_bs
+                break
+            }
+        }
+        validate_json_str_surrogates(src, s_start, s_end)?
+        i = if s_end < n { s_end + 1u64 } else { n }
+    }
+}
+
 pub fn decode_envelope_bytes(raw: [u8], require_policy: bool) -> DecodedEnvelope fails { ScrubError } {
     if raw.len() > MAX_SESSION_LINE_BYTES {
         fail ScrubError.PayloadTooLarge { size: raw.len(), limit: MAX_SESSION_LINE_BYTES }
@@ -248,6 +368,7 @@ pub fn decode_envelope_bytes(raw: [u8], require_policy: bool) -> DecodedEnvelope
     if raw.len() == 0u64 {
         fail ScrubError.InvalidJson { detail: "empty JSON input", offset: 0u64 }
     }
+    validate_all_json_surrogates(raw)?
     let cur = std.json.Cursor.new(raw)
     let k = try {
         cur.kind()?
@@ -429,6 +550,7 @@ pub fn decode_session_request_bytes(raw: [u8]) -> DecodedSessionRequest fails { 
     if raw.len() == 0u64 {
         fail ScrubError.InvalidJson { detail: "empty JSON input", offset: 0u64 }
     }
+    validate_all_json_surrogates(raw)?
     let cur = std.json.Cursor.new(raw)
     let k = try {
         cur.kind()?
@@ -790,13 +912,26 @@ pub fn check_strict_json_bytes(raw: [u8], max_depth: u64) -> Vec<Finding> {
         return out
     }
 
-    let single_ok = try {
-        let probe = std.json.Cursor.new(raw)
-        let has_doc = match probe.next_doc()? {
-            .Some(_) => true,
-            .None => false,
-        }
-        if !has_doc {
+    let surr_ok = try {
+        validate_all_json_surrogates(raw)?
+        true
+    } catch {
+        ScrubError.InvalidJson { detail, offset } => {
+            let (ln, cl) = compute_line_col_slice(raw, offset)
+            out.push(Finding {
+                rule_id: "STRUCT_JSON_INVALID",
+                category: "structure",
+                severity: "critical",
+                start_byte: offset,
+                end_byte: if offset < raw.len() { offset + 1u64 } else { raw.len() },
+                line: ln,
+                col: cl,
+                replacement: "",
+                message: detail.clone(),
+            })
+            false
+        },
+        ScrubError.InvalidInput { detail } => {
             out.push(Finding {
                 rule_id: "STRUCT_JSON_INVALID",
                 category: "structure",
@@ -806,53 +941,49 @@ pub fn check_strict_json_bytes(raw: [u8], max_depth: u64) -> Vec<Finding> {
                 line: 1u64,
                 col: 1u64,
                 replacement: "",
-                message: "strict JSON payload contains no document",
+                message: detail.clone(),
             })
             false
-        } else if !probe.at_end() {
-            let off = probe.offset()
-            let (ln, cl) = compute_line_col_slice(raw, off)
+        },
+        ScrubError.PayloadTooLarge { size, limit } => {
             out.push(Finding {
                 rule_id: "STRUCT_JSON_INVALID",
                 category: "structure",
                 severity: "critical",
-                start_byte: off,
-                end_byte: raw.len(),
-                line: ln,
-                col: cl,
+                start_byte: 0u64,
+                end_byte: 0u64,
+                line: 1u64,
+                col: 1u64,
                 replacement: "",
-                message: "trailing tokens after JSON document",
+                message: "payload size ${size} exceeds limit ${limit}",
             })
             false
-        } else {
-            true
-        }
-    } catch {
-        b => {
-            let off = b.offset()
-            let (ln, cl) = compute_line_col_slice(raw, off)
+        },
+        ScrubError.InvalidPermit { detail } => {
             out.push(Finding {
                 rule_id: "STRUCT_JSON_INVALID",
                 category: "structure",
                 severity: "critical",
-                start_byte: off,
-                end_byte: if off < raw.len() { off + 1u64 } else { raw.len() },
-                line: ln,
-                col: cl,
+                start_byte: 0u64,
+                end_byte: 0u64,
+                line: 1u64,
+                col: 1u64,
                 replacement: "",
-                message: "invalid RFC 8259 JSON payload",
+                message: detail.clone(),
             })
             false
-        }
+        },
     }
-
-    if !single_ok {
+    if !surr_ok {
         return out
     }
 
     let root = std.json.Cursor.new(raw)
     try {
         validate_payload_cursor(mut root, 0u64, max_depth)?
+        if !root.at_end() {
+            fail StructFail.Invalid { offset: root.offset() }
+        }
     } catch {
         StructFail.Depth { offset } => {
             let (ln, cl) = compute_line_col_slice(raw, offset)

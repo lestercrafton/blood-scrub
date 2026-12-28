@@ -21,9 +21,9 @@ priv fn is_bad_ascii_ctrl(b: u8) -> bool {
 }
 
 priv fn classify_unicode_scalar(cp: u32) -> Option<(str, str, str)> {
-    // 1. UNICODE_ZERO_WIDTH (high): U+200B..U+200F, U+2060, U+FEFF, U+034F, U+180E
+    // 1. UNICODE_ZERO_WIDTH (high): U+200B..U+200F, U+2060..U+2064, U+FEFF, U+034F, U+180E
     if (cp >= 0x200Bu32 && cp <= 0x200Fu32)
-        || cp == 0x2060u32
+        || (cp >= 0x2060u32 && cp <= 0x2064u32)
         || cp == 0xFEFFu32
         || cp == 0x034Fu32
         || cp == 0x180Eu32
@@ -45,12 +45,14 @@ priv fn classify_unicode_scalar(cp: u32) -> Option<(str, str, str)> {
             "bidirectional control character neutralized",
         ))
     }
-    // 3. UNICODE_TAG_BLOCK (critical): U+E0000..U+E007F
-    if cp >= 0xE0000u32 && cp <= 0xE007Fu32 {
+    // 3. UNICODE_TAG_BLOCK (critical): U+E0000..U+E007F and Variation Selectors Supplement U+E0100..U+E01EF
+    if (cp >= 0xE0000u32 && cp <= 0xE007Fu32)
+        || (cp >= 0xE0100u32 && cp <= 0xE01EFu32)
+    {
         return .Some((
             "UNICODE_TAG_BLOCK",
             "critical",
-            "Unicode tag-block smuggling scalar neutralized",
+            "Unicode tag-block or supplement smuggling scalar neutralized",
         ))
     }
     // 4. UNICODE_CONTROL_CHAR (medium): ASCII 0x00..0x08, 0x0B..0x0C, 0x0E..0x1F, 0x7F, C1 0x80..0x9F

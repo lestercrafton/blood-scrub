@@ -5,7 +5,7 @@ export PYTHONDONTWRITEBYTECODE := 1
 BLOOD ?= /Users/lestercrafton/.blood/bin/blood
 PYTHON ?= python3
 
-.PHONY: all check lint test test-prop build negative test-mcp agensi-check bench recount clean
+.PHONY: all check lint test test-prop build negative test-mcp agensi-check bench recount bench-accepted recount-accepted clean
 
 all: check lint test test-prop build negative test-mcp agensi-check recount
 
@@ -40,6 +40,12 @@ bench: build
 
 recount:
 	$(PYTHON) -B -I bench/recount.py
+
+bench-accepted: build
+	$(PYTHON) -B -I bench/run_accepted_benchmarks.py --cache-dir /tmp/blood_scrub_bench_cache --tag v0.2.0
+
+recount-accepted:
+	$(PYTHON) -B -I bench/recount_accepted.py --tag v0.2.0
 
 clean:
 	rm -f cli/blood-scrub core/blood-scrub *.wasm *.profdata

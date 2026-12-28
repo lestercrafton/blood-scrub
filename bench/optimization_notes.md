@@ -61,3 +61,13 @@ Net gains (Baseline -> Final Opt 2):
 - **`core/src/pii.blood`**: Added `b < 40u8 || b > 64u8` fast range skip and unified digit branch.
 - **`core/src/injection.blood`**: Used SIMD `std.bytes.find_byte3(raw, ri, n, '<', '[', '#')` skip-ahead for chat-template delimiters and skipped the folded phrase scan when `fill_folded_text` observes zero ASCII whitespace bytes (`!has_ws`).
 - **`core/src/engine.blood` & `cli/src/cli.blood`**: Added `encode_report_json_into` and `process_session_request_into` writing `ScrubReport` JSON directly into `cli.blood`'s reusable `out_buf` via `std.bytes.Bytes` + `std.json.push_str`.
+
+---
+
+## `v0.2.0` Rebenchmark Note
+
+With the `v0.2.0` security expansions enabled (`validate_all_json_surrogates` RFC 7493 check + eliminated double parse in `check_strict_json_bytes`, `U+E0100..E01EF` / `U+2061..U+2064` Unicode smuggling, `SECRET_JWT_TOKEN`, Slack webhooks, `hf_`, `SECRET_PROVIDER_TOKEN`, expanded NANP/international E.164 phone formats, and Llama/Gemma delimiters + PINT Developer Mode jailbreak):
+
+- **Batched 5,000-payload CPU isolation**: `20.11 ms` median (`248,677.3 p/s`, `20.49 MB/s`; runs `[20.11, 19.74, 20.40] ms`) — modest `+1.60 ms` delta vs `v0.1.0` (`18.51 ms`) for substantially broader detection coverage.
+- **Interactive 500-payload × 3 trials (`bench/recount.py`)**: `blood_session` `p50=0.2378 ms` (`3,860.1 p/s` mean; Trials 1–2 were `4,186.0` & `4,106.6 p/s`), `blood_oneshot` `p50=1.9450 ms` (`469.6 p/s`, `12.8×` Python / `27.7×` Node).
+- **Large payload (`twitter.json`, 631,514 B, `bufsize=65536` pipe fix)**: `blood_session_raw` **`57.07 MB/s`** (`10.482 ms` p50, **`24.02 MB` RSS**) vs `node_session_raw` (`4.88 MB/s`, `235.27 MB` RSS) and `python_session_raw` (`0.99 MB/s`, `124.25 MB` RSS); `blood_session_strict` **`48.03 MB/s`** (`12.387 ms` p50, **`22.06 MB` RSS**). (Note: the initial `v0.1.0` accepted benchmark script inadvertently passed `bufsize=0` to `subprocess.Popen`, causing 1-byte `readline()` syscalls; only the apples-to-apples `bufsize=65536` `v0.2.0` run is cited.)

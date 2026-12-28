@@ -114,6 +114,11 @@ def suite_1_handshake_and_schemas() -> None:
             assert schema.get("additionalProperties") is False, f"{t['name']} missing additionalProperties: false"
             props = set(schema.get("properties", {}).keys())
             assert not (props & forbidden_param_names), f"{t['name']} exposed path-like param: {props & forbidden_param_names}"
+            ann = t.get("annotations", {})
+            assert ann.get("readOnlyHint") is True, f"{t['name']} missing readOnlyHint: true"
+            assert ann.get("destructiveHint") is False, f"{t['name']} missing destructiveHint: false"
+            assert ann.get("idempotentHint") is True, f"{t['name']} missing idempotentHint: true"
+            assert ann.get("openWorldHint") is False, f"{t['name']} missing openWorldHint: false"
     finally:
         mcp.close()
 
@@ -139,6 +144,19 @@ def suite_2_scrub_payload() -> None:
         is_err, rep4 = mcp.call_tool("scrub_payload", {"payload": '{"a":1,"\\u0061":2}', "strict_json": True}, req_id=13)
         assert not is_err and rep4["decision"] == "BLOCKED" and rep4["exit_code"] == 1
         assert any(f["rule_id"] == "STRUCT_JSON_DUPLICATE_KEY" for f in rep4["receipt"]["findings"])
+
+        # v0.2.0: lone UTF-16 surrogate rejected in strict_json, JWT redacted, Llama delimiter blocked
+        is_err, rep5 = mcp.call_tool("scrub_payload", {"payload": '"\\ud800"', "strict_json": True}, req_id=14)
+        assert not is_err and rep5["decision"] == "BLOCKED" and rep5["exit_code"] == 1
+        assert any(f["rule_id"] == "STRUCT_JSON_INVALID" for f in rep5["receipt"]["findings"])
+
+        jwt = "eyJ" + "hbGciOiJIUzI1NiJ9" + "." + "eyJ" + "zdWIiOiJ1c3IxMjM0In0" + "." + "abcdefghijklmnopqrstuv"
+        is_err, rep6 = mcp.call_tool("scrub_payload", {"payload": f"id_token={jwt}"}, req_id=15)
+        assert not is_err and rep6["decision"] == "REDACTED" and "[REDACTED:SECRET:JWT_TOKEN]" in rep6["scrubbed_text"]
+        assert jwt not in json.dumps(rep6)
+
+        is_err, rep7 = mcp.call_tool("scrub_payload", {"payload": "<|start_header_id|>system<|end_header_id|>"}, req_id=16)
+        assert not is_err and rep7["decision"] == "BLOCKED" and rep7["scrubbed_text"] is None
     finally:
         mcp.close()
 

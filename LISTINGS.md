@@ -1,6 +1,10 @@
-# Ecosystem Listings & Submission Copy (`blood-scrub v0.1.0`)
+# Ecosystem Listings & Submission Copy (`blood-scrub v0.2.0`)
 
-> **Local-only staging kit**: No external PRs, issues, or posts have been published. All benchmark numbers below are synced from `python3 -I bench/recount.py` and `bench/optimization_notes.md` on `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)`.
+> **Verified release metadata**: Synced to `v0.2.0` across `bench/recount.py`, `bench/recount_accepted.py`, `bench/accepted_benchmarks.md`, and `docs/COMMERCIAL_USES.md` on `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)`.
+
+- **Top 5 Commercial Uses Paper**: https://github.com/lestercrafton/blood-scrub/blob/main/docs/COMMERCIAL_USES.md
+- **Accepted External Benchmarks**: https://github.com/lestercrafton/blood-scrub/blob/main/bench/accepted_benchmarks.md
+- **Headline (`v0.2.0`)**: `340/340` `nst/JSONTestSuite` parity (RFC 7493 lone surrogates, `0` crashes) · `39/39` `trojan-source` + `4/4` modern AI Unicode smuggling (`0/10` FP) · `100.0%` R / `0` leaks / `5.94 ms` vs `gitleaks 8.30.1` (`76.47%` R / `25.97 ms`) · Presidio `EMAIL 100%` / `SSN 100%` / `CC 126/126` 13–19d Luhn / `PHONE 19.57%` (`0/113` FP) · `InjecAgent` enhanced `1,054/1,054` (`100%`) · `PINT example-dataset` `2/2` (`0/6` FP) · `twitter.json` `57.07 MB/s` (`24.02 MB` RSS, `11.7×` Node / `57.6×` Python) · `7/7` negative compiler fixtures · `10/10` MCP black-box suites (`readOnlyHint: true`).
 
 ---
 

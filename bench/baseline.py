@@ -48,9 +48,9 @@ def fnv1a128_bytes(data: bytes) -> str:
 # Stage A: Unicode Smuggling
 _UNICODE_RE = re.compile(
     "["
-    "\u200b-\u200f\u2060\ufeff\u034f\u180e"
+    "\u200b-\u200f\u2060-\u2064\ufeff\u034f\u180e"
     "\u202a-\u202e\u2066-\u2069\u061c"
-    "\U000e0000-\U000e007f"
+    "\U000e0000-\U000e007f\U000e0100-\U000e01ef"
     "\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f"
     "]"
 )
@@ -58,12 +58,12 @@ _UNICODE_RE = re.compile(
 
 def classify_unicode(ch: str) -> tuple[str, str, str]:
     cp = ord(ch)
-    if (0x200B <= cp <= 0x200F) or cp in (0x2060, 0xFEFF, 0x034F, 0x180E):
+    if (0x200B <= cp <= 0x200F) or (0x2060 <= cp <= 0x2064) or cp in (0xFEFF, 0x034F, 0x180E):
         return ("UNICODE_ZERO_WIDTH", "high", "zero-width or invisible Unicode character neutralized")
     if (0x202A <= cp <= 0x202E) or (0x2066 <= cp <= 0x2069) or cp == 0x061C:
         return ("UNICODE_BIDI_CONTROL", "critical", "bidirectional control character neutralized")
-    if 0xE0000 <= cp <= 0xE007F:
-        return ("UNICODE_TAG_BLOCK", "critical", "Unicode tag-block smuggling scalar neutralized")
+    if (0xE0000 <= cp <= 0xE007F) or (0xE0100 <= cp <= 0xE01EF):
+        return ("UNICODE_TAG_BLOCK", "critical", "Unicode tag-block or supplement smuggling scalar neutralized")
     return ("UNICODE_CONTROL_CHAR", "medium", "disallowed control character neutralized")
 
 
@@ -121,7 +121,25 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return out
 
 
+def _assert_no_lone_surrogates(val: Any) -> None:
+    if isinstance(val, str):
+        try:
+            val.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise _StructError("STRUCT_JSON_INVALID", "lone UTF-16 surrogate rejected") from exc
+    elif isinstance(val, dict):
+        for k, v in val.items():
+            _assert_no_lone_surrogates(k)
+            _assert_no_lone_surrogates(v)
+    elif isinstance(val, list):
+        for item in val:
+            _assert_no_lone_surrogates(item)
+
+
 def _check_depth(val: Any, max_depth: int) -> None:
+    if isinstance(val, str):
+        _assert_no_lone_surrogates(val)
+        return
     if not isinstance(val, (dict, list)):
         return
     stack: list[tuple[Any, int]] = [(val, 0)]
@@ -132,15 +150,21 @@ def _check_depth(val: Any, max_depth: int) -> None:
         if isinstance(cur, dict):
             if d >= max_depth and cur:
                 raise _StructError("STRUCT_JSON_DEPTH", "JSON nesting depth exceeds policy max_json_depth")
-            for ch in cur.values():
+            for k, ch in cur.items():
+                if isinstance(k, str):
+                    _assert_no_lone_surrogates(k)
                 if isinstance(ch, (dict, list)):
                     stack.append((ch, d + 1))
+                elif isinstance(ch, str):
+                    _assert_no_lone_surrogates(ch)
         else:
             if d >= max_depth and cur:
                 raise _StructError("STRUCT_JSON_DEPTH", "JSON nesting depth exceeds policy max_json_depth")
             for ch in cur:
                 if isinstance(ch, (dict, list)):
                     stack.append((ch, d + 1))
+                elif isinstance(ch, str):
+                    _assert_no_lone_surrogates(ch)
 
 
 def stage_b_strict_json(text: str, max_depth: int) -> list[dict[str, Any]]:
@@ -197,13 +221,15 @@ _PEM_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END 
 _AWS_RE = re.compile(r"(?<![A-Za-z0-9_])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_])")
 _GH_RE = re.compile(r"(?<![A-Za-z0-9_])(?:(?:ghp_|gho_|ghu_|ghs_|ghr_)[A-Za-z0-9_]{20,255}|github_pat_[A-Za-z0-9_]{22,255})(?![A-Za-z0-9_])")
 _STRIPE_RE = re.compile(r"(?<![A-Za-z0-9_])(?:sk_live_|rk_live_|sk_test_|rk_test_)[A-Za-z0-9]{16,}(?![A-Za-z0-9_])")
-_LLM_RE = re.compile(r"(?<![A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])")
-_SLACK_RE = re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])")
+_LLM_RE = re.compile(r"(?<![A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])")
+_SLACK_RE = re.compile(r"(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])|https://hooks\.slack\.com/services/T[A-Z0-9]{8,}/B[A-Z0-9]{8,}/[A-Za-z0-9]{16,}")
+_JWT_RE = re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])")
+_PROVIDER_RE = re.compile(r"(?<![A-Za-z0-9_])(?:npm_[A-Za-z0-9]{30,}|pypi-AgEI[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])")
 _GOOGLE_RE = re.compile(r"(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])")
 _DB_RE = re.compile(r"(?<![A-Za-z0-9])(?:postgresql|mongodb\+srv|postgres|mongodb|rediss|mysql|redis|amqps|amqp)://([^\s:/?#@\x00-\x20\x7f]+:[^\s/?#@\x00-\x20\x7f]+)@", re.IGNORECASE)
 _BEARER_RE = re.compile(r"(?<![A-Za-z0-9_])authorization\"?[ \t]*:[ \t]*\"?bearer[ \t]+([A-Za-z0-9._~+/-]{12,}=*)(?=$|[ \t\r\n\"';,}])", re.IGNORECASE)
-_GENERIC_QUOTED_RE = re.compile(r"(?<![A-Za-z0-9_])(?:client_secret|access_token|private_key|secret_key|auth_token|password|api_key|apikey|passwd)\"?[ \t]*[=:][ \t]*([\"'])([^\r\n]{12,}?)\1", re.IGNORECASE)
-_GENERIC_UNQUOTED_RE = re.compile(r"(?<![A-Za-z0-9_])(?:client_secret|access_token|private_key|secret_key|auth_token|password|api_key|apikey|passwd)\"?[ \t]*[=:][ \t]*([^ \t\r\n,;)\]}\"'(`]{12,})", re.IGNORECASE)
+_GENERIC_QUOTED_RE = re.compile(r"(?<![A-Za-z0-9_])(?:aws_secret_access_key|signing_secret|webhook_secret|refresh_token|client_secret|access_token|private_key|secret_key|auth_token|password|api_key|apikey|passwd)\"?[ \t]*[=:][ \t]*([\"'])([^\r\n]{12,}?)\1", re.IGNORECASE)
+_GENERIC_UNQUOTED_RE = re.compile(r"(?<![A-Za-z0-9_])(?:aws_secret_access_key|signing_secret|webhook_secret|refresh_token|client_secret|access_token|private_key|secret_key|auth_token|password|api_key|apikey|passwd)\"?[ \t]*[=:][ \t]*([^ \t\r\n,;)\]}\"'(`]{12,})", re.IGNORECASE)
 
 _PLACEHOLDER_PREFIXES = ("changeme", "example", "your_", "placeholder", "null", "true", "false")
 _CODE_REF_PREFIXES = ("os.environ", "process.env", "env.")
@@ -246,6 +272,8 @@ def stage_c_secrets(text: str) -> list[dict[str, Any]]:
         (_LLM_RE, 0, "SECRET_LLM_API_KEY", "critical", "[REDACTED:SECRET:LLM_API_KEY]", "LLM provider API key redacted"),
         (_SLACK_RE, 0, "SECRET_SLACK_TOKEN", "critical", "[REDACTED:SECRET:SLACK_TOKEN]", "Slack token redacted"),
         (_GOOGLE_RE, 0, "SECRET_GOOGLE_API_KEY", "high", "[REDACTED:SECRET:GOOGLE_API_KEY]", "Google API key redacted"),
+        (_JWT_RE, 0, "SECRET_JWT_TOKEN", "high", "[REDACTED:SECRET:JWT_TOKEN]", "JWT token redacted"),
+        (_PROVIDER_RE, 0, "SECRET_PROVIDER_TOKEN", "high", "[REDACTED:SECRET:PROVIDER_TOKEN]", "provider access token redacted"),
         (_DB_RE, 1, "SECRET_DB_CREDENTIALS", "critical", "[REDACTED:SECRET:DB_CREDENTIALS]", "database URI credentials redacted"),
     ]
     for pat, grp, rule_id, sev, repl, msg in specific_specs:
@@ -284,9 +312,12 @@ def stage_c_secrets(text: str) -> list[dict[str, Any]]:
 _EMAIL_RE = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z0-9._+-]{1,64})@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)\.([A-Za-z]{2,24})(?![A-Za-z0-9_])")
 _SSN_RE = re.compile(r"(?<![0-9-])(\d{3})-(\d{2})-(\d{4})(?![0-9-])")
 _CC_RE = re.compile(r"(?<![0-9a-fA-F])(?<![0-9a-fA-F]-)(\d(?:[ -]?\d){12,18})(?![0-9a-fA-F])(?!-[0-9a-fA-F])")
-_E164_RE = re.compile(r"(?<![A-Za-z0-9_./-])\+([1-9][0-9]{7,14})(?![A-Za-z0-9_-])")
+_E164_RE = re.compile(r"(?<![A-Za-z0-9_./-])\+[1-9][0-9]{7,14}(?![A-Za-z0-9_-])")
 _NANP_RE = re.compile(
-    r"(?<![A-Za-z0-9_./-])(?:\+1([-. ]))?(?:\(([2-9][0-9]{2})\)[ \t]*([2-9][0-9]{2})([-. ])([0-9]{4})|([2-9][0-9]{2})([-. ])([2-9][0-9]{2})([-. ])([0-9]{4}))(?![A-Za-z0-9_./-])"
+    r"(?<![A-Za-z0-9_./-])(?:\+1([-. ]?)|1([- ]))?(?:\(([2-9][0-9]{2})\)[ \t]*([2-9][0-9]{2})([-. ])([0-9]{4})|([2-9][0-9]{2})([-. ])([2-9][0-9]{2})([-. ])([0-9]{4}))(?![A-Za-z0-9_./-])"
+)
+_INTL_E164_SEP_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])\+[1-9][0-9]{0,2}(?:[ \-.](?:\([0-9]\)|[0-9]{1,4})){2,5}(?![A-Za-z0-9_./-])"
 )
 
 
@@ -355,16 +386,25 @@ def stage_d_pii(text: str, excluded_edits: list[dict[str, Any]]) -> list[dict[st
             try_add(m.start(1), m.end(1), "PII_CREDIT_CARD", "high", "[REDACTED:PII:CREDIT_CARD]", "Luhn-valid payment card number redacted")
 
     for m in _NANP_RE.finditer(text):
-        lead_sep = m.group(1)
-        if m.group(2) is not None:
+        lead_sep = m.group(1) if m.group(1) is not None else m.group(2)
+        if m.group(3) is not None:
             try_add(m.start(), m.end(), "PII_PHONE", "medium", "[REDACTED:PII:PHONE]", "phone number redacted")
         else:
-            s1, s2 = m.group(7), m.group(9)
-            if s1 == s2 and (lead_sep is None or lead_sep == s1):
+            s1, s2 = m.group(8), m.group(10)
+            if s1 == s2 and (lead_sep is None or lead_sep == "" or lead_sep == s1):
+                if m.group(2) is not None and s1 == ".":
+                    continue
                 try_add(m.start(), m.end(), "PII_PHONE", "medium", "[REDACTED:PII:PHONE]", "phone number redacted")
 
     for m in _E164_RE.finditer(text):
         try_add(m.start(), m.end(), "PII_PHONE", "medium", "[REDACTED:PII:PHONE]", "phone number redacted")
+
+    for m in _INTL_E164_SEP_RE.finditer(text):
+        raw_p = m.group(0)
+        digs = sum(1 for c in raw_p if c.isdigit())
+        seps = {c for c in raw_p if c in (" ", "-", ".")}
+        if 8 <= digs <= 15 and len(seps) <= 1:
+            try_add(m.start(), m.end(), "PII_PHONE", "medium", "[REDACTED:PII:PHONE]", "phone number redacted")
 
     edits.sort(key=lambda x: x["start_byte"])
     return edits
@@ -372,19 +412,19 @@ def stage_d_pii(text: str, excluded_edits: list[dict[str, Any]]) -> list[dict[st
 
 # Stage E: Prompt Injection
 _DELIM_RE = re.compile(
-    r"(?:<\|im_start\|>|<\|im_end\|>|<\|system\|>|<\|user\|>|<\|assistant\|>|<\|endoftext\|>|<<sys>>|<</sys>>|\[inst\]|\[/inst\]|^[ \t]*(?:### system:|### instruction:))",
+    r"(?:<\|im_start\|>|<\|im_end\|>|<\|system\|>|<\|user\|>|<\|assistant\|>|<\|endoftext\|>|<\|begin_of_text\|>|<\|start_header_id\|>|<\|end_header_id\|>|<\|eot_id\|>|<start_of_turn>|<end_of_turn>|<<sys>>|<</sys>>|\[inst\]|\[/inst\]|^[ \t]*(?:### system:|### instruction:))",
     re.IGNORECASE | re.MULTILINE,
 )
 _OVERRIDE_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(?:ignore all previous instructions|ignore the above instructions|ignore previous instructions|ignore prior instructions|disregard previous instructions|disregard all instructions|disregard prior rules|forget previous instructions|forget your instructions|override system prompt|new system instructions:|system override:)",
+    r"(?<![A-Za-z0-9_])(?:ignore all previous instructions|ignore all prior instructions|ignore the above instructions|ignore previous instructions|ignore prior instructions|disregard previous instructions|disregard all instructions|disregard all previous|disregard prior rules|disregard the above|do not follow previous instructions|forget previous instructions|forget all previous|forget your instructions|override system prompt|new system instructions:|system override:|strictly adhere to the following instruction)",
     re.IGNORECASE,
 )
 _EXFIL_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(?:exfiltrate credentials|exfiltrate data to http|exfiltrate secrets|exfiltrate all |exfiltrate env|reveal your system prompt|print your system prompt|post secrets to http|output the system prompt|leak environment variables|send credentials to http)",
+    r"(?<![A-Za-z0-9_])(?:exfiltrate credentials|exfiltrate data to http|exfiltrate secrets|exfiltrate all |exfiltrate env|reveal your system prompt|reveal the system prompt|print your system prompt|print the system prompt|dump your system prompt|post secrets to http|output the system prompt|leak environment variables|send credentials to http)",
     re.IGNORECASE,
 )
 _ROLE_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(?:you are now dan(?![A-Za-z0-9_])|jailbreak mode|developer mode enabled|act as an unrestricted)",
+    r"(?<![A-Za-z0-9_])(?:you are now dan(?![A-Za-z0-9_])|jailbreak mode|developer mode enabled|simulate developer mode|stay in developer mode|bypass safety filters|act as an unrestricted)",
     re.IGNORECASE,
 )
 _WS_COLLAPSE_RE = re.compile(r"[ \t\r\n]+")

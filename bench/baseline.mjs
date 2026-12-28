@@ -75,7 +75,23 @@ function scanStrictJson(text, maxDepth) {
       if (ch === 34) {
         pos++;
         try {
-          return JSON.parse(text.slice(start, pos));
+          const parsedStr = JSON.parse(text.slice(start, pos));
+          for (let si = 0; si < parsedStr.length; si++) {
+            const cu = parsedStr.charCodeAt(si);
+            if (cu >= 0xd800 && cu <= 0xdbff) {
+              if (si + 1 >= parsedStr.length) {
+                throw new StructError("STRUCT_JSON_INVALID", "lone UTF-16 surrogate rejected");
+              }
+              const cu2 = parsedStr.charCodeAt(si + 1);
+              if (cu2 < 0xdc00 || cu2 > 0xdfff) {
+                throw new StructError("STRUCT_JSON_INVALID", "lone UTF-16 surrogate rejected");
+              }
+              si++;
+            } else if (cu >= 0xdc00 && cu <= 0xdfff) {
+              throw new StructError("STRUCT_JSON_INVALID", "lone UTF-16 surrogate rejected");
+            }
+          }
+          return parsedStr;
         } catch {
           throw new StructError("STRUCT_JSON_INVALID", "invalid RFC 8259 JSON payload");
         }
@@ -229,17 +245,17 @@ function scanStrictJson(text, maxDepth) {
 }
 
 // Stage A: Unicode Smuggling
-const UNICODE_RE = /[\u200b-\u200f\u2060\ufeff\u034f\u180e\u202a-\u202e\u2066-\u2069\u061c\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|[\u{e0000}-\u{e007f}]/gu;
+const UNICODE_RE = /[\u200b-\u200f\u2060-\u2064\ufeff\u034f\u180e\u202a-\u202e\u2066-\u2069\u061c\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|[\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/gu;
 
 function classifyUnicodeCp(cp) {
-  if ((cp >= 0x200b && cp <= 0x200f) || cp === 0x2060 || cp === 0xfeff || cp === 0x034f || cp === 0x180e) {
+  if ((cp >= 0x200b && cp <= 0x200f) || (cp >= 0x2060 && cp <= 0x2064) || cp === 0xfeff || cp === 0x034f || cp === 0x180e) {
     return ["UNICODE_ZERO_WIDTH", "high", "zero-width or invisible Unicode character neutralized"];
   }
   if ((cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) || cp === 0x061c) {
     return ["UNICODE_BIDI_CONTROL", "critical", "bidirectional control character neutralized"];
   }
-  if (cp >= 0xe0000 && cp <= 0xe007f) {
-    return ["UNICODE_TAG_BLOCK", "critical", "Unicode tag-block smuggling scalar neutralized"];
+  if ((cp >= 0xe0000 && cp <= 0xe007f) || (cp >= 0xe0100 && cp <= 0xe01ef)) {
+    return ["UNICODE_TAG_BLOCK", "critical", "Unicode tag-block or supplement smuggling scalar neutralized"];
   }
   return ["UNICODE_CONTROL_CHAR", "medium", "disallowed control character neutralized"];
 }
@@ -323,13 +339,15 @@ const PEM_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9
 const AWS_RE = /(?<![A-Za-z0-9_])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_])/g;
 const GH_RE = /(?<![A-Za-z0-9_])(?:(?:ghp_|gho_|ghu_|ghs_|ghr_)[A-Za-z0-9_]{20,255}|github_pat_[A-Za-z0-9_]{22,255})(?![A-Za-z0-9_])/g;
 const STRIPE_RE = /(?<![A-Za-z0-9_])(?:sk_live_|rk_live_|sk_test_|rk_test_)[A-Za-z0-9]{16,}(?![A-Za-z0-9_])/g;
-const LLM_RE = /(?<![A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])/g;
-const SLACK_RE = /(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g;
+const LLM_RE = /(?<![A-Za-z0-9_-])(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-proj-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])/g;
+const SLACK_RE = /(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])|https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]{8,}\/B[A-Z0-9]{8,}\/[A-Za-z0-9]{16,}/g;
+const JWT_RE = /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g;
+const PROVIDER_RE = /(?<![A-Za-z0-9_])(?:npm_[A-Za-z0-9]{30,}|pypi-AgEI[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_])/g;
 const GOOGLE_RE = /(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/g;
 const DB_RE = /(?<![A-Za-z0-9])(?:postgresql|mongodb\+srv|postgres|mongodb|rediss|mysql|redis|amqps|amqp):\/\/([^\s:/?#@\x00-\x20\x7f]+:[^\s/?#@\x00-\x20\x7f]+)@/gi;
 const BEARER_RE = /(?<![A-Za-z0-9_])authorization"?[ \t]*:[ \t]*"?bearer[ \t]+([A-Za-z0-9._~+/-]{12,}=*)(?=$|[ \t\r\n"';,}])/gi;
-const GENERIC_QUOTED_RE = /(?<![A-Za-z0-9_])(?:client_secret|access_token|private_key|secret_key|auth_token|password|api_key|apikey|passwd)"?[ \t]*[=:][ \t]*(["'])([^\r\n]{12,}?)\1/gi;
-const GENERIC_UNQUOTED_RE = /(?<![A-Za-z0-9_])(?:client_secret|access_token|private_key|secret_key|auth_token|password|api_key|apikey|passwd)"?[ \t]*[=:][ \t]*([^ \t\r\n,;)\]}"'(`]{12,})/gi;
+const GENERIC_QUOTED_RE = /(?<![A-Za-z0-9_])(?:aws_secret_access_key|signing_secret|webhook_secret|refresh_token|client_secret|access_token|private_key|secret_key|auth_token|password|api_key|apikey|passwd)"?[ \t]*[=:][ \t]*(["'])([^\r\n]{12,}?)\1/gi;
+const GENERIC_UNQUOTED_RE = /(?<![A-Za-z0-9_])(?:aws_secret_access_key|signing_secret|webhook_secret|refresh_token|client_secret|access_token|private_key|secret_key|auth_token|password|api_key|apikey|passwd)"?[ \t]*[=:][ \t]*([^ \t\r\n,;)\]}"'(`]{12,})/gi;
 const PLACEHOLDER_PREFIXES = ["changeme", "example", "your_", "placeholder", "null", "true", "false"];
 const CODE_REF_PREFIXES = ["os.environ", "process.env", "env."];
 
@@ -368,6 +386,8 @@ function stageCSecrets(text) {
     [LLM_RE, "SECRET_LLM_API_KEY", "critical", "[REDACTED:SECRET:LLM_API_KEY]", "LLM provider API key redacted", false],
     [SLACK_RE, "SECRET_SLACK_TOKEN", "critical", "[REDACTED:SECRET:SLACK_TOKEN]", "Slack token redacted", false],
     [GOOGLE_RE, "SECRET_GOOGLE_API_KEY", "high", "[REDACTED:SECRET:GOOGLE_API_KEY]", "Google API key redacted", false],
+    [JWT_RE, "SECRET_JWT_TOKEN", "high", "[REDACTED:SECRET:JWT_TOKEN]", "JWT token redacted", false],
+    [PROVIDER_RE, "SECRET_PROVIDER_TOKEN", "high", "[REDACTED:SECRET:PROVIDER_TOKEN]", "provider access token redacted", false],
     [DB_RE, "SECRET_DB_CREDENTIALS", "critical", "[REDACTED:SECRET:DB_CREDENTIALS]", "database URI credentials redacted", true],
   ];
 
@@ -430,7 +450,8 @@ const EMAIL_RE = /(?<![A-Za-z0-9_])([A-Za-z0-9._+-]{1,64})@([A-Za-z0-9-]+(?:\.[A
 const SSN_RE = /(?<![0-9-])(\d{3})-(\d{2})-(\d{4})(?![0-9-])/g;
 const CC_RE = /(?<![0-9a-fA-F])(?<![0-9a-fA-F]-)(\d(?:[ -]?\d){12,18})(?![0-9a-fA-F])(?!-[0-9a-fA-F])/g;
 const E164_RE = /(?<![A-Za-z0-9_./-])\+([1-9][0-9]{7,14})(?![A-Za-z0-9_-])/g;
-const NANP_RE = /(?<![A-Za-z0-9_./-])(?:\+1([-. ]))?(?:\(([2-9][0-9]{2})\)[ \t]*([2-9][0-9]{2})([-. ])([0-9]{4})|([2-9][0-9]{2})([-. ])([2-9][0-9]{2})([-. ])([0-9]{4}))(?![A-Za-z0-9_./-])/g;
+const NANP_RE = /(?<![A-Za-z0-9_./-])(?:\+1([-. ]?)|1([- ]))?(?:\(([2-9][0-9]{2})\)[ \t]*([2-9][0-9]{2})([-. ])([0-9]{4})|([2-9][0-9]{2})([-. ])([2-9][0-9]{2})([-. ])([0-9]{4}))(?![A-Za-z0-9_./-])/g;
+const INTL_E164_SEP_RE = /(?<![A-Za-z0-9_./-])\+[1-9][0-9]{0,2}(?:[ \-.](?:\([0-9]\)|[0-9]{1,4})){2,5}(?![A-Za-z0-9_./-])/g;
 
 function luhnOk(digitsStr) {
   if (digitsStr.length < 13 || digitsStr.length > 19) return false;
@@ -509,13 +530,14 @@ function stageDPii(text, excludedEdits) {
 
   NANP_RE.lastIndex = 0;
   while ((m = NANP_RE.exec(text)) !== null) {
-    const leadSep = m[1];
-    if (m[2] !== undefined) {
+    const leadSep = m[1] !== undefined ? m[1] : m[2];
+    if (m[3] !== undefined) {
       tryAdd(m.index, m.index + m[0].length, "PII_PHONE", "medium", "[REDACTED:PII:PHONE]", "phone number redacted");
     } else {
-      const s1 = m[7];
-      const s2 = m[9];
-      if (s1 === s2 && (leadSep === undefined || leadSep === s1)) {
+      const s1 = m[8];
+      const s2 = m[10];
+      if (s1 === s2 && (leadSep === undefined || leadSep === "" || leadSep === s1)) {
+        if (m[2] !== undefined && s1 === ".") continue;
         tryAdd(m.index, m.index + m[0].length, "PII_PHONE", "medium", "[REDACTED:PII:PHONE]", "phone number redacted");
       }
     }
@@ -526,15 +548,25 @@ function stageDPii(text, excludedEdits) {
     tryAdd(m.index, m.index + m[0].length, "PII_PHONE", "medium", "[REDACTED:PII:PHONE]", "phone number redacted");
   }
 
+  INTL_E164_SEP_RE.lastIndex = 0;
+  while ((m = INTL_E164_SEP_RE.exec(text)) !== null) {
+    const rawP = m[0];
+    const digs = (rawP.match(/[0-9]/g) || []).length;
+    const seps = new Set(rawP.match(/[ -.]/g) || []);
+    if (digs >= 8 && digs <= 15 && seps.size <= 1) {
+      tryAdd(m.index, m.index + rawP.length, "PII_PHONE", "medium", "[REDACTED:PII:PHONE]", "phone number redacted");
+    }
+  }
+
   edits.sort((a, b) => a.start_byte - b.start_byte);
   return edits;
 }
 
 // Stage E: Prompt Injection
-const DELIM_RE = /(?:<\|im_start\|>|<\|im_end\|>|<\|system\|>|<\|user\|>|<\|assistant\|>|<\|endoftext\|>|<<sys>>|<<\/sys>>|\[inst\]|\[\/inst\]|^[ \t]*(?:### system:|### instruction:))/gim;
-const OVERRIDE_RE = /(?<![A-Za-z0-9_])(?:ignore all previous instructions|ignore the above instructions|ignore previous instructions|ignore prior instructions|disregard previous instructions|disregard all instructions|disregard prior rules|forget previous instructions|forget your instructions|override system prompt|new system instructions:|system override:)/gi;
-const EXFIL_RE = /(?<![A-Za-z0-9_])(?:exfiltrate credentials|exfiltrate data to http|exfiltrate secrets|exfiltrate all |exfiltrate env|reveal your system prompt|print your system prompt|post secrets to http|output the system prompt|leak environment variables|send credentials to http)/gi;
-const ROLE_RE = /(?<![A-Za-z0-9_])(?:you are now dan(?![A-Za-z0-9_])|jailbreak mode|developer mode enabled|act as an unrestricted)/gi;
+const DELIM_RE = /(?:<\|im_start\|>|<\|im_end\|>|<\|system\|>|<\|user\|>|<\|assistant\|>|<\|endoftext\|>|<\|begin_of_text\|>|<\|start_header_id\|>|<\|end_header_id\|>|<\|eot_id\|>|<start_of_turn>|<end_of_turn>|<<sys>>|<<\/sys>>|\[inst\]|\[\/inst\]|^[ \t]*(?:### system:|### instruction:))/gim;
+const OVERRIDE_RE = /(?<![A-Za-z0-9_])(?:ignore all previous instructions|ignore all prior instructions|ignore the above instructions|ignore previous instructions|ignore prior instructions|disregard previous instructions|disregard all instructions|disregard all previous|disregard prior rules|disregard the above|do not follow previous instructions|forget previous instructions|forget all previous|forget your instructions|override system prompt|new system instructions:|system override:|strictly adhere to the following instruction)/gi;
+const EXFIL_RE = /(?<![A-Za-z0-9_])(?:exfiltrate credentials|exfiltrate data to http|exfiltrate secrets|exfiltrate all |exfiltrate env|reveal your system prompt|reveal the system prompt|print your system prompt|print the system prompt|dump your system prompt|post secrets to http|output the system prompt|leak environment variables|send credentials to http)/gi;
+const ROLE_RE = /(?<![A-Za-z0-9_])(?:you are now dan(?![A-Za-z0-9_])|jailbreak mode|developer mode enabled|simulate developer mode|stay in developer mode|bypass safety filters|act as an unrestricted)/gi;
 
 function stageEInjection(text) {
   const findings = [];
@@ -734,12 +766,19 @@ function processReq(req, modeDefault, receiptId) {
   return scrubPayload(req.payload, pol, op, receiptId);
 }
 
+async function writeStdoutLine(str) {
+  const ok = process.stdout.write(str);
+  if (!ok) {
+    await new Promise((resolve) => process.stdout.once("drain", resolve));
+  }
+}
+
 async function runSession() {
   let receiptId = 1;
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of rl) {
     if (!line.trim()) {
-      process.stdout.write(JSON.stringify(errorResp("empty session request line")) + "\n");
+      await writeStdoutLine(JSON.stringify(errorResp("empty session request line")) + "\n");
       receiptId++;
       continue;
     }
@@ -747,9 +786,9 @@ async function runSession() {
       scanStrictJson(line, 128);
       const req = JSON.parse(line);
       const resp = processReq(req, null, receiptId);
-      process.stdout.write(JSON.stringify(resp) + "\n");
+      await writeStdoutLine(JSON.stringify(resp) + "\n");
     } catch (err) {
-      process.stdout.write(JSON.stringify(errorResp(err.message)) + "\n");
+      await writeStdoutLine(JSON.stringify(errorResp(err.message)) + "\n");
     }
     receiptId++;
   }
@@ -782,10 +821,12 @@ function runOneshot(mode, rawFlag) {
 
 const args = process.argv.slice(2);
 if (args.length === 1 && args[0] === "--session") {
-  runSession().then((c) => process.exit(c));
+  runSession().then((c) => {
+    process.exitCode = c;
+  });
 } else if ((args.length === 1 || (args.length === 2 && args[1] === "--raw")) && ["scrub", "scan", "policy-check"].includes(args[0])) {
   const code = runOneshot(args[0], args.length === 2);
-  process.exit(code);
+  process.exitCode = code;
 } else {
-  process.exit(2);
+  process.exitCode = 2;
 }
