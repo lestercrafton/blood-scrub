@@ -1,6 +1,6 @@
 ---
 name: blood-scrub-skill
-version: 0.3.0
+version: 0.4.0
 description: Offline payload scrubber and prompt-injection verifier for untrusted text and JSON: redacts 12 secret classes (incl. JWT, Slack webhooks, HF/npm/PyPI/SendGrid) and 4 synthetic PII classes, strips Unicode smuggling (incl. Tag/VS supplement), blocks OWASP LLM01/BIPIA/InjecAgent injections and strict RFC 8259/7493 JSON bombs, and emits non-leaking fnv1a128-noncrypto receipts.
 ---
 

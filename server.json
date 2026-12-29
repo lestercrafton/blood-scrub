@@ -3,7 +3,7 @@
   "name": "io.github.lestercrafton/blood-scrub",
   "title": "Blood Scrub",
   "description": "Linear-typed secret, PII, Unicode smuggling, and prompt-injection scrubber MCP server.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "websiteUrl": "https://github.com/lestercrafton/blood-scrub#quickstart",
   "repository": {
     "url": "https://github.com/lestercrafton/blood-scrub",

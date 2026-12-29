@@ -1,7 +1,7 @@
 {
   "name": "blood-scrub",
   "displayName": "Blood Scrub",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Linear-typed untrusted payload scrubber and prompt-injection firewall for secrets, synthetic PII, Unicode smuggling, OWASP LLM01/BIPIA/InjecAgent injections, and strict RFC 8259 JSON structure.",
   "license": "MIT OR Apache-2.0",
   "repository": "https://github.com/lestercrafton/blood-scrub",

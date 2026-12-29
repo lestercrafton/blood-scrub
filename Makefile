@@ -42,10 +42,10 @@ recount:
 	$(PYTHON) -B -I bench/recount.py
 
 bench-accepted: build
-	$(PYTHON) -B -I bench/run_accepted_benchmarks.py --cache-dir /tmp/blood_scrub_bench_cache --tag v0.2.0
+	$(PYTHON) -B -I bench/run_accepted_benchmarks.py --cache-dir /tmp/blood_scrub_bench_cache --tag v0.4.0
 
 recount-accepted:
-	$(PYTHON) -B -I bench/recount_accepted.py --tag v0.2.0
+	$(PYTHON) -B -I bench/recount_accepted.py --tag v0.4.0
 
 clean:
 	rm -f cli/blood-scrub core/blood-scrub *.wasm *.profdata

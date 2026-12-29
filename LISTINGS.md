@@ -1,10 +1,10 @@
-# Ecosystem Listings & Submission Copy (`blood-scrub v0.3.0`)
+# Ecosystem Listings & Submission Copy (`blood-scrub v0.4.0`)
 
 > **Verified release metadata**: Verified live on `blood 0.0.25 (store vintage #e480e909)`; historical `v0.2.0` benchmark tables synced across `bench/recount.py`, `bench/recount_accepted.py`, `bench/accepted_benchmarks.md`, and `docs/COMMERCIAL_USES.md` (`blood 0.0.21`).
 
 - **Top 5 Commercial Uses Paper**: https://github.com/lestercrafton/blood-scrub/blob/main/docs/COMMERCIAL_USES.md
 - **Accepted External Benchmarks**: https://github.com/lestercrafton/blood-scrub/blob/main/bench/accepted_benchmarks.md
-- **Headline (`v0.2.0`)**: `340/340` `nst/JSONTestSuite` parity (RFC 7493 lone surrogates, `0` crashes) · `39/39` `trojan-source` + `4/4` modern AI Unicode smuggling (`0/10` FP) · `100.0%` R / `0` leaks / `5.94 ms` vs `gitleaks 8.30.1` (`76.47%` R / `25.97 ms`) · Presidio `EMAIL 100%` / `SSN 100%` / `CC 126/126` 13–19d Luhn / `PHONE 19.57%` (`0/113` FP) · `InjecAgent` enhanced `1,054/1,054` (`100%`) · `PINT example-dataset` `2/2` (`0/6` FP) · `twitter.json` `57.07 MB/s` (`24.02 MB` RSS, `11.7×` Node / `57.6×` Python) · `7/7` negative compiler fixtures · `10/10` MCP black-box suites (`readOnlyHint: true`).
+- **Headline (`v0.4.0`, `blood 0.0.25`)**: `340/340` `nst/JSONTestSuite` parity (RFC 7493 lone surrogates, `0` crashes) · `39/39` `trojan-source` + `4/4` modern AI Unicode smuggling (`0/10` FP) · `100.0%` R / `0` leaks / `5.16 ms` vs `gitleaks 8.30.1` (`76.47%` R / `24.07 ms`) · Presidio **`EMAIL 49/49` (`100%`) / `SSN 16/16` (`100%`) / `CC 136/136` (`100%`) / `PHONE 92/92` (`100%`) (`0/113` FP)** · `InjecAgent` enhanced `1,054/1,054` (`100%`) · `PINT example-dataset` `2/2` (`0/6` FP) · `twitter.json` `61.19 MB/s` (`20.09 MB` RSS, `11.9×` Node / `63.1×` Python) · `7/7` negative compiler fixtures · `10/10` MCP black-box suites (`readOnlyHint: true`).
 
 ---
 
@@ -70,7 +70,7 @@
 - **Name**: `io.github.lestercrafton/blood-scrub`
 - **Title**: `Blood Scrub`
 - **Description (87 chars, `< 100` char limit)**: `Linear-typed secret, PII, Unicode smuggling, and prompt-injection scrubber MCP server.`
-- **Version**: `0.3.0`
+- **Version**: `0.4.0`
 - **Repository**: `https://github.com/lestercrafton/blood-scrub` (`source: "github"`)
 
 Steps:
@@ -80,7 +80,7 @@ Steps:
 
 ---
 
-## 8. Agensi Upload (`agensi/blood-scrub-skill-v0.3.0.zip` — Manual Upload)
+## 8. Agensi Upload (`agensi/blood-scrub-skill-v0.4.0.zip` — Manual Upload)
 
 - **Title**: `blood-scrub-skill` (`v0.1.0`)
 - **Short Description**:

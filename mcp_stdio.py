@@ -17,7 +17,7 @@ import time
 from typing import Any
 
 SERVER_NAME = "blood-scrub"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 MAX_LINE_BYTES = 1_048_576
 MAX_BACKEND_LINE_BYTES = 4_194_304
 MAX_JSON_DEPTH = 128

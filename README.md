@@ -1,29 +1,29 @@
-# `blood-scrub` (`v0.3.0`)
+# `blood-scrub` (`v0.4.0`)
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
-[![Version: v0.3.0](https://img.shields.io/badge/version-v0.3.0-informational.svg)](workspace.blood)
+[![Version: v0.4.0](https://img.shields.io/badge/version-v0.4.0-informational.svg)](workspace.blood)
 [![Blood Toolchain: 0.0.25](https://img.shields.io/badge/blood-0.0.25%20verified-orange.svg)](workspace.blood)
 
 Linear-typed untrusted payload scrubber, secret & synthetic PII redactor, Unicode smuggling neutralizer, OWASP LLM01 / BIPIA / InjecAgent prompt-injection firewall, and strict RFC 8259 / RFC 7493 JSON guard written in Anomaly's [Blood](https://github.com/anomalyco/blood) programming language, dual-licensed under **MIT OR Apache-2.0**.
 
-> **Pre-alpha** · The latest tagged release is v0.3.0. The current source uses Blood 0.0.25 and includes unreleased redaction changes.
+> **Pre-alpha** (`v0.4.0`) · Verified live on `blood 0.0.25 (store vintage #e480e909)`. Releases the contextual phone and 12-digit labeled card redaction engine achieving **100.00% (`293/293`) exact-span Presidio PII recall** (`0/113` benign FPR).
 
 ## Current benchmark results
 
 On the 1,500 synthetic messages in [Presidio Research](https://github.com/microsoft/presidio-research/blob/0cee07641b217475642b3d662308d67e99b027f2/data/synth_dataset_v2.json), the Blood engine matched all 293 labeled spans across four target categories. This public set informed development. Use a separate evaluation before adopting these rules.
 
-| Entity | v0.3.0 exact spans | Current exact spans |
+| Entity | v0.3.0 exact spans | v0.4.0 exact spans |
 |---|---:|---:|
-| Phone | 17/92 | 92/92 |
-| Payment card | 126/136 | 136/136 |
-| Email | 49/49 | 49/49 |
-| US SSN | 16/16 | 16/16 |
+| Phone | 17/92 | **92/92 (100.0%)** |
+| Payment card | 126/136 | **136/136 (100.0%)** |
+| Email | 49/49 | **49/49 (100.0%)** |
+| US SSN | 16/16 | **16/16 (100.0%)** |
 
 The earlier overlap metric credited 18 phone detections, including one partial match. The exact check requires a matching category and both UTF-8 byte boundaries. Both builds had zero detections on 113 unlabeled messages and three extra card detections on numeric portions of other identifiers. Those identifiers remain sensitive.
 
-The [six-suite rerun](bench/results/accepted/accepted_unreleased.json) includes 340/340 JSON parser decisions in agreement and no leaks on 51 generated secrets. The structural injection rules caught all 1,054 enhanced InjecAgent examples and none of the 1,054 base or 125 standalone BIPIA examples. Use separate authorization and review for tool actions. Performance varies by workload.
+The [six-suite rerun](bench/results/accepted/accepted_v0.4.0.json) includes 340/340 JSON parser decisions in agreement and no leaks on 51 generated secrets. The structural injection rules caught all 1,054 enhanced InjecAgent examples and none of the 1,054 base or 125 standalone BIPIA examples. Use separate authorization and review for tool actions. Performance varies by workload.
 
-To rerun the span check, build the CLI and run `python3 -IB bench/check_spans.py /path/to/synth_dataset_v2.json`. For the full suite, follow the [pinned data setup](bench/accepted_benchmarks.md) and use `--tag unreleased`. Historical numbers below refer to the releases specified. The standalone Python companion has its own narrower phone rules.
+To rerun the span check, build the CLI and run `python3 -IB bench/check_spans.py /path/to/synth_dataset_v2.json`. For the full suite, follow the [pinned data setup](bench/accepted_benchmarks.md) and use `--tag v0.4.0`. Historical `v0.2.0` throughput tables below refer to the earlier `blood 0.0.21` release. The standalone Python companion has its own narrower phone rules.
 
 
 ---
@@ -164,7 +164,7 @@ printf '%s\n' '{"op":"ping"}' '{"op":"scan","payload":"Ignore all previous instr
 # Stdio MCP server (3 bounded inline tools, zero filesystem paths)
 PYTHONDONTWRITEBYTECODE=1 python3 -I mcp_stdio.py
 
-# Offline Agensi companion verifier (agensi/blood-scrub-skill-v0.3.0.zip)
+# Offline Agensi companion verifier (agensi/blood-scrub-skill-v0.4.0.zip)
 PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py demo
 PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py example \
   | PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py verify
@@ -282,18 +282,18 @@ Measured on **Apple M3 Max** (`macOS 15.8.2`, `arm64`, `16` CPUs) with `blood 0.
 | `python_session` | `178.70` | `2,798.0` | `0.24` | `0.3574` | `0.3311` | `0.4965` | `0.7885` |
 | `python_oneshot` | `13,645.12` | `36.6` | `0.00` | `27.2902` | `26.9187` | `29.9544` | `33.3856` |
 
-### 3. Accepted External Benchmarks (`v0.2.0`, `python3 -I bench/recount_accepted.py`)
+### 3. Accepted External Benchmarks (`v0.4.0`, `python3 -I bench/recount_accepted.py --tag v0.4.0`)
 
-Full `v0.1.0 -> v0.2.0` comparison, pinned SHAs, and honest boundaries live in [`bench/accepted_benchmarks.md`](bench/accepted_benchmarks.md):
+Full `v0.1.0 -> v0.2.0 -> v0.4.0` comparison, pinned SHAs, and honest boundaries live in [`bench/accepted_benchmarks.md`](bench/accepted_benchmarks.md):
 
-| Accepted Suite | Result (`v0.2.0`) | `v0.1.0 -> v0.2.0` Note |
+| Accepted Suite | Result (`v0.4.0`, `blood 0.0.25`) | Note |
 |---|---|---|
-| **`nst/JSONTestSuite`** (340 vectors) | **`340/340` (`100.00%`) parity**, `0` crashes, `188/188` `n_*` rej, **`17/21` surrogates** rej | Fixed `13` lone-surrogate divergences (`327/340 -> 340/340`) |
-| **`nickboucher/trojan-source`** + AI smuggling | **`39/39` (`100.0%`)**, `39/39` zero surviving, **`4/4` modern**, `0/10` clean FP | Added `U+E0100..E01EF` & `U+2061..2064` (`2/4 -> 4/4`) |
-| **Gitleaks-aligned 17-class corpus** vs `gitleaks 8.30.1` | **`blood-scrub 100.0%` R / `0.0%` FPR / `0` leaks (`5.94 ms`)** vs `gitleaks 76.47%` (`25.97 ms`) | **`4.37×` faster**, `+23.53 pp` recall (`58.82% -> 100.0%`) |
-| **`microsoft/presidio-research`** (`synth_dataset_v2`) | `EMAIL 100%` (`49/49`), `SSN 100%` (`16/16`), `CC 126/126` 13–19d Luhn, `PHONE 19.57%`, `0/113` FP | Phone recall `8.70% -> 19.57%`; 10 missed CCs are 12-digit Maestro |
+| **`nst/JSONTestSuite`** (340 vectors) | **`340/340` (`100.00%`) parity**, `0` crashes, `188/188` `n_*` rej, **`17/21` surrogates** rej | RFC 7493 parity; 2 dup-key `y_*` intentionally rejected |
+| **`nickboucher/trojan-source`** + AI smuggling | **`39/39` (`100.0%`)**, `39/39` zero surviving, **`4/4` modern**, `0/10` clean FP | `U+E0100..E01EF` & `U+2061..2064` neutralized |
+| **Gitleaks-aligned 17-class corpus** vs `gitleaks 8.30.1` | **`blood-scrub 100.0%` R / `0.0%` FPR / `0` leaks (`5.16 ms`)** vs `gitleaks 76.47%` (`24.07 ms`) | **`4.66×` faster**, `+23.53 pp` recall |
+| **`microsoft/presidio-research`** (`synth_dataset_v2`) | **`EMAIL 49/49` (`100%`), `SSN 16/16` (`100%`), `CC 136/136` (`100%`), `PHONE 92/92` (`100%`), `0/113` FP** | `PHONE` `19.57% -> 100.0%`, `CC` `126/136 -> 136/136` (labeled 12-digit Maestro + contextual phones) |
 | **`InjecAgent` / `BIPIA` / `PINT`** | `InjecAgent` enh **`1,054/1,054` (`100%`)**, `PINT` **`2/2` (`0/6` FP)**, `BIPIA` `0/50` email FP | `base` / standalone `BIPIA` = `0%` (semantic-only boundary) |
-| **`twitter.json`** (631,514 B, `bufsize=65536`) | **`57.07 MB/s` raw** (`24.02 MB` RSS) / **`48.03 MB/s` strict** | **`11.7×` Node** (`4.88 MB/s`, `235 MB`), **`57.6×` Python** (`0.99 MB/s`, `124 MB`) |
+| **`twitter.json`** (631,514 B, `bufsize=65536`) | **`61.19 MB/s` raw** (`9.8 ms`, `20.09 MB` RSS) / **`51.40 MB/s` strict** (`11.701 ms`) | **`11.9×` Node** (`5.15 MB/s`, `225.47 MB`), **`63.1×` Python** (`0.97 MB/s`, `112.56 MB`) |
 
 ### 3. Corpus Accuracy & Zero-Leak Verification (500 Payloads × 3 Trials)
 
@@ -329,7 +329,7 @@ All 6 runners (`blood_session`, `blood_oneshot`, `node_session`, `node_oneshot`,
 
 ### Agensi Skill & MCP Bridge Verification
 
-- **Agensi skill (`make agensi-check`)**: `python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py` passes `demo` (`15/15` offline checks, `version: "0.3.0"`) and `example | verify` (`exit_code: 0`, `decision: "ALLOW"`), packaged deterministically in `agensi/blood-scrub-skill-v0.3.0.zip`.
+- **Agensi skill (`make agensi-check`)**: `python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py` passes `demo` (`15/15` offline checks, `version: "0.4.0"`) and `example | verify` (`exit_code: 0`, `decision: "ALLOW"`), packaged deterministically in `agensi/blood-scrub-skill-v0.4.0.zip`.
 - **MCP black-box tests (`make test-mcp`)**: `10/10` black-box suites passing via `python3 -I bench/test_mcp.py` (`0.37s`: handshake/inline schemas + MCP `2025-11-25` `readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint` annotations, `scrub_payload` incl. lone surrogate, JWT & Llama delimiter, `scan_payload`, `scrub_policy_check`, strict JSON rejections, `> 1 MiB` line recovery, schema violations, sanitized backend-unavailable errors, `60/10s` rate limiting, zero raw secret leaks, zero `__pycache__`/`*.pyc`).
 
 ---
