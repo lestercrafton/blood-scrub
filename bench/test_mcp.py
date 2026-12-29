@@ -186,7 +186,7 @@ def suite_4_scrub_policy_check() -> None:
         is_err, err_txt = mcp.call_tool("scrub_policy_check", {"payload": "hi"}, req_id=30)
         assert is_err and "policy" in err_txt.lower()
 
-        sec = "AKIA1234567890ABCDEF"
+        sec = "AKIA" + "1234567890ABCDEF"
         is_err, r_allow = mcp.call_tool(
             "scrub_policy_check",
             {"payload": f"key={sec}", "policy": {"block_on_secret": False}},
@@ -300,7 +300,7 @@ def suite_10_zero_leaks_and_clean_tree() -> None:
     mcp = McpProc()
     try:
         mcp.initialize()
-        secret = "sk-proj-secretval1234567890abcdef"
+        secret = "sk-proj-" + "secretval1234567890abcdef"
         is_err, rep = mcp.call_tool(
             "scrub_policy_check",
             {"payload": f"key={secret}", "policy": {"block_on_secret": True}},

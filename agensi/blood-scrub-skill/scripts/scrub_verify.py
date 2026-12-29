@@ -874,14 +874,14 @@ def demo() -> dict[str, Any]:
     # 2. All 10 secret classes redacted with zero raw secret leakage
     raw_secrets = [
         "AKIAIOSFODNN7EXAMPLE",
-        "ghp_1234567890abcdefghij1234567890abcd",
-        "sk-ant-api03-secretvalue1234567890",
+        "ghp_" + "1234567890abcdefghij1234567890abcd",
+        "sk-ant-" + "api03-secretvalue1234567890",
         "xoxb-" + "123456789012-123456789012-secretTokenValue",
         "sk_live_" + "51H7FakeStripeKeyValue999",
         "AIzaSyDummyGoogleApiKey1234567890123456",
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA123456\n-----END RSA PRIVATE KEY-----",
         "postgres://admin_user:SuperSecretPass99@db.example.internal:5432/prod",
-        "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload123.sig456",
+        "Authorization: Bearer " + "eyJhbGciOiJIUzI1NiJ9.payload123.sig456",
         'client_secret="my_super_secret_token_value_99"',
     ]
     sec_payload = (

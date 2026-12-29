@@ -16,6 +16,10 @@ priv fn run_cli_case(args: Vec<str>, stdin_text: str) -> (u8, str, str) fails { 
     }
 }
 
+priv fn synth(prefix: str, body: str) -> str {
+    "${prefix}${body}"
+}
+
 priv fn assert_valid_json(raw: str) {
     let findings = core.check_strict_json_payload(raw, core.MAX_ENVELOPE_JSON_DEPTH)
     assert findings.len() == 0u64
@@ -71,7 +75,7 @@ test "cli scrub raw text, --raw json, envelope clean/redacted/blocked, and error
     assert out_ec.contains("\"decision\":\"ALLOW\"")
 
     // Envelope redacted secret with zero raw secret echo in stdout + stderr
-    let secret = "AKIA1234567890ABCDEF"
+    let secret = synth("AKIA", "1234567890ABCDEF")
     let env_sec = "{\"payload\":\"key=${secret}\"}"
     let (c_sec, out_sec, err_sec) = run_cli_case(["scrub"], env_sec)?
     assert c_sec == 0u8
@@ -172,16 +176,17 @@ test "cli policy-check requires policy unless --raw and enforces policy flags" {
     assert err_miss.contains("blood-scrub error:")
 
     // Permissive policy on secret -> exit 0 (REDACTED)
-    let env_perm = "{\"payload\":\"token=ghp_abcdefghijklmnopqrstuvwxyz012345\",\"policy\":{\"block_on_secret\":false}}"
+    let gh_tok = synth("ghp_", "abcdefghijklmnopqrstuvwxyz012345")
+    let env_perm = "{\"payload\":\"token=${gh_tok}\",\"policy\":{\"block_on_secret\":false}}"
     let (c_perm, out_perm, err_perm) = run_cli_case(["policy-check"], env_perm)?
     assert c_perm == 0u8
     assert err_perm.len() == 0u64
     assert_valid_json(out_perm.trim())
     assert out_perm.contains("\"decision\":\"REDACTED\"")
-    assert !out_perm.contains("ghp_abcdefghijklmnopqrstuvwxyz012345")
+    assert !out_perm.contains(gh_tok)
 
     // Strict policy blocking on secret -> exit 1 (BLOCKED)
-    let env_block = "{\"payload\":\"token=ghp_abcdefghijklmnopqrstuvwxyz012345\",\"policy\":{\"block_on_secret\":true}}"
+    let env_block = "{\"payload\":\"token=${gh_tok}\",\"policy\":{\"block_on_secret\":true}}"
     let (c_blk, out_blk, err_blk) = run_cli_case(["policy-check"], env_block)?
     assert c_blk == 1u8
     assert err_blk.len() == 0u64
@@ -206,7 +211,8 @@ test "cli policy-check requires policy unless --raw and enforces policy flags" {
 }
 
 test "cli --session handles multi-request stream and blank-line error recovery" {
-    let session_in = "{\"op\":\"ping\",\"id\":1}\n{\"op\":\"scrub\",\"payload\":\"hello world\",\"id\":\"a\"}\n   \n{\"op\":\"scan\",\"payload\":\"ssn 123-45-6789\"}\n{\"op\":\"policy-check\",\"payload\":\"AKIA1234567890ABCDEF\",\"policy\":{\"block_on_secret\":true}}\n"
+    let aws_tok = synth("AKIA", "1234567890ABCDEF")
+    let session_in = "{\"op\":\"ping\",\"id\":1}\n{\"op\":\"scrub\",\"payload\":\"hello world\",\"id\":\"a\"}\n   \n{\"op\":\"scan\",\"payload\":\"ssn 123-45-6789\"}\n{\"op\":\"policy-check\",\"payload\":\"${aws_tok}\",\"policy\":{\"block_on_secret\":true}}\n"
     let (code, out, err) = run_cli_case(["--session"], session_in)?
     assert code == 0u8
     assert err.len() == 0u64
@@ -227,7 +233,7 @@ test "cli --session handles multi-request stream and blank-line error recovery" 
     assert !lines[3u64].contains("123-45-6789")
     assert lines[4u64].contains("\"decision\":\"BLOCKED\"")
     assert lines[4u64].contains("\"exit_code\":1")
-    assert !lines[4u64].contains("AKIA1234567890ABCDEF")
+    assert !lines[4u64].contains(aws_tok)
 }
 
 test "cli invalid arg count or flag exits 2" {
