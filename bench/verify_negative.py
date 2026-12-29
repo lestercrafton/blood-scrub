@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-BLOOD_BIN = os.environ.get("BLOOD_BIN", "/Users/lestercrafton/.blood/bin/blood")
+BLOOD_BIN = os.environ.get("BLOOD_BIN", os.path.expanduser("~/.blood/bin/blood"))
 REPO_ROOT = Path(__file__).resolve().parent.parent
 NEGATIVE_DIR = REPO_ROOT / "negative"
 CORE_DIR = REPO_ROOT / "core"
@@ -72,7 +72,7 @@ def run_fixture(spec: dict[str, str]) -> tuple[bool, str]:
     with tempfile.TemporaryDirectory(prefix="blood_scrub_neg_") as tmp:
         ws = Path(tmp)
         (ws / "workspace.blood").write_text(
-            'Workspace {\n    toolchain: "0.0.21"\n    members: ["core", "neg"]\n}\n',
+            'Workspace {\n    toolchain: "0.0.25"\n    members: ["core", "neg"]\n}\n',
             encoding="utf-8",
         )
 

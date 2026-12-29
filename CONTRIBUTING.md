@@ -9,14 +9,14 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 
 ## Local Toolchain & Environment Rules
 
-- Target Blood toolchain: `blood 0.0.21` (written with `0.0.25`-compatible idioms), resolved locally at `/Users/lestercrafton/.blood/bin/blood`.
+- Target Blood toolchain: `blood 0.0.25 (store vintage #e480e909)`, resolved locally at `~/.blood/bin/blood`.
 - Always run Blood and Python commands offline and without auto-updates or bytecode emission:
 
 ```sh
 export BLOOD_TOOLCHAIN_AUTO=0 BLOOD_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1
 ```
 
-- Never run `blood update`, modify `/Users/lestercrafton/.blood/`, or add network calls to build/test scripts.
+- Never run `blood update`, modify `~/.blood/`, or add network calls to build/test scripts.
 - Never commit `.blood/`, compiled binaries (`cli/blood-scrub`), `*.wasm`, `*.profdata`, `__pycache__/`, `*.pyc`, or `.DS_Store`.
 
 ## Capability, Crypto & Blood Coding Policy

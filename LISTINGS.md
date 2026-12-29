@@ -1,6 +1,6 @@
-# Ecosystem Listings & Submission Copy (`blood-scrub v0.2.0`)
+# Ecosystem Listings & Submission Copy (`blood-scrub v0.3.0`)
 
-> **Verified release metadata**: Synced to `v0.2.0` across `bench/recount.py`, `bench/recount_accepted.py`, `bench/accepted_benchmarks.md`, and `docs/COMMERCIAL_USES.md` on `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)`.
+> **Verified release metadata**: Verified live on `blood 0.0.25 (store vintage #e480e909)`; historical `v0.2.0` benchmark tables synced across `bench/recount.py`, `bench/recount_accepted.py`, `bench/accepted_benchmarks.md`, and `docs/COMMERCIAL_USES.md` (`blood 0.0.21`).
 
 - **Top 5 Commercial Uses Paper**: https://github.com/lestercrafton/blood-scrub/blob/main/docs/COMMERCIAL_USES.md
 - **Accepted External Benchmarks**: https://github.com/lestercrafton/blood-scrub/blob/main/bench/accepted_benchmarks.md
@@ -33,7 +33,7 @@
   "url": "https://github.com/lestercrafton/blood-scrub",
   "category": "Security & AI Tooling",
   "license": "MIT OR Apache-2.0",
-  "blood_version": "0.0.21",
+  "blood_version": "0.0.25",
   "status": "pre-alpha",
   "tags": ["security", "ai-agents", "prompt-injection", "pii-redaction", "secret-scanning", "linear-types", "mcp"]
 }
@@ -70,7 +70,7 @@
 - **Name**: `io.github.lestercrafton/blood-scrub`
 - **Title**: `Blood Scrub`
 - **Description (87 chars, `< 100` char limit)**: `Linear-typed secret, PII, Unicode smuggling, and prompt-injection scrubber MCP server.`
-- **Version**: `0.1.0`
+- **Version**: `0.3.0`
 - **Repository**: `https://github.com/lestercrafton/blood-scrub` (`source: "github"`)
 
 Steps:
@@ -80,7 +80,7 @@ Steps:
 
 ---
 
-## 8. Agensi Upload (`agensi/blood-scrub-skill-v0.1.0.zip` — Manual Upload)
+## 8. Agensi Upload (`agensi/blood-scrub-skill-v0.3.0.zip` — Manual Upload)
 
 - **Title**: `blood-scrub-skill` (`v0.1.0`)
 - **Short Description**:

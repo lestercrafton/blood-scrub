@@ -1,12 +1,12 @@
-# `blood-scrub` (`v0.2.0`)
+# `blood-scrub` (`v0.3.0`)
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
-[![Version: v0.2.0](https://img.shields.io/badge/version-v0.2.0-informational.svg)](workspace.blood)
-[![Blood Toolchain: 0.0.21](https://img.shields.io/badge/blood-0.0.21%20tested%20%7C%200.0.25%20idioms-orange.svg)](workspace.blood)
+[![Version: v0.3.0](https://img.shields.io/badge/version-v0.3.0-informational.svg)](workspace.blood)
+[![Blood Toolchain: 0.0.25](https://img.shields.io/badge/blood-0.0.25%20verified-orange.svg)](workspace.blood)
 
 Linear-typed untrusted payload scrubber, secret & synthetic PII redactor, Unicode smuggling neutralizer, OWASP LLM01 / BIPIA / InjecAgent prompt-injection firewall, and strict RFC 8259 / RFC 7493 JSON guard written in Anomaly's [Blood](https://github.com/anomalyco/blood) programming language, dual-licensed under **MIT OR Apache-2.0**.
 
-> **Status**: Pre-alpha (`v0.2.0`). Targeted at `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)` on `macOS 15.8.2 (24H232)` (`arm64`, Apple M3 Max) using `0.0.25`-compatible idioms. All synthetic benchmarks, 6 accepted external suites, and 10/10 MCP black-box suites below are verified via `python3 -I bench/recount.py`, `python3 -I bench/recount_accepted.py`, and [`bench/accepted_benchmarks.md`](bench/accepted_benchmarks.md).
+> **Status**: Pre-alpha (`v0.3.0`). Compiled and verified live on `blood 0.0.25 (store vintage #e480e909)` on `macOS 15.8.2 (24H232)` (`arm64`, Apple M3 Max). All synthetic benchmarks, 6 accepted external suites, and 10/10 MCP black-box suites below are verified via `python3 -I bench/recount.py`, `python3 -I bench/recount_accepted.py`, and [`bench/accepted_benchmarks.md`](bench/accepted_benchmarks.md).
 
 ---
 
@@ -38,7 +38,7 @@ Full architecture-grounded analysis, integration diagrams, and buyer pain points
 
 ## Compiler & Runtime Compatibility
 
-- **Target Blood toolchain**: `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)`
+- **Target Blood toolchain**: `blood 0.0.25 (store vintage #e480e909)`
 - **Host toolchain environment**: `macOS 15.8.2 (24H232)` (`arm64`), `Python 3.13.1` (`python3 -I`)
 - **`0.0.25`-compatible idioms enforced across `core/` and `cli/`**:
   - Explicit top-of-file `namespace core` / `namespace cli` and explicit `pub`/`priv` visibility on every top-level declaration and struct field, with public accessor functions (`UntrustedPayload.id`, `ScrubPermit.id`, `ScrubbedPayload.id`, `ScrubError.message`, etc.) for cross-package reads.
@@ -55,7 +55,7 @@ Full architecture-grounded analysis, integration diagrams, and buyer pain points
 
 ```text
 blood-scrub/
-├── workspace.blood                  # Toolchain "0.0.21", members ["core", "cli"]
+├── workspace.blood                  # Toolchain "0.0.25", members ["core", "cli"]
 ├── Makefile                         # Offline pinned build, test, negative, MCP, bench & recount targets
 ├── core/                            # caps: [] (zero unsafe, zero I/O, zero crypto/TLS)
 │   ├── package.blood
@@ -146,7 +146,7 @@ printf '%s\n' '{"op":"ping"}' '{"op":"scan","payload":"Ignore all previous instr
 # Stdio MCP server (3 bounded inline tools, zero filesystem paths)
 PYTHONDONTWRITEBYTECODE=1 python3 -I mcp_stdio.py
 
-# Offline Agensi companion verifier (agensi/blood-scrub-skill-v0.2.0.zip)
+# Offline Agensi companion verifier (agensi/blood-scrub-skill-v0.3.0.zip)
 PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py demo
 PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py example \
   | PYTHONDONTWRITEBYTECODE=1 python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py verify
@@ -311,7 +311,7 @@ All 6 runners (`blood_session`, `blood_oneshot`, `node_session`, `node_oneshot`,
 
 ### Agensi Skill & MCP Bridge Verification
 
-- **Agensi skill (`make agensi-check`)**: `python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py` passes `demo` (`15/15` offline checks, `version: "0.2.0"`) and `example | verify` (`exit_code: 0`, `decision: "ALLOW"`), packaged deterministically in `agensi/blood-scrub-skill-v0.2.0.zip`.
+- **Agensi skill (`make agensi-check`)**: `python3 -I agensi/blood-scrub-skill/scripts/scrub_verify.py` passes `demo` (`15/15` offline checks, `version: "0.3.0"`) and `example | verify` (`exit_code: 0`, `decision: "ALLOW"`), packaged deterministically in `agensi/blood-scrub-skill-v0.3.0.zip`.
 - **MCP black-box tests (`make test-mcp`)**: `10/10` black-box suites passing via `python3 -I bench/test_mcp.py` (`0.37s`: handshake/inline schemas + MCP `2025-11-25` `readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint` annotations, `scrub_payload` incl. lone surrogate, JWT & Llama delimiter, `scan_payload`, `scrub_policy_check`, strict JSON rejections, `> 1 MiB` line recovery, schema violations, sanitized backend-unavailable errors, `60/10s` rate limiting, zero raw secret leaks, zero `__pycache__`/`*.pyc`).
 
 ---
@@ -320,7 +320,7 @@ All 6 runners (`blood_session`, `blood_oneshot`, `node_session`, `node_oneshot`,
 
 - **Pattern-based detection, not semantic AI safety**: `blood-scrub` detects known secret token formats, synthetic PII structures, Unicode smuggling scalars, strict RFC 8259 JSON anomalies, and curated OWASP LLM01 / BIPIA / InjecAgent patterns. It does **not** prove absence of novel paraphrased prompt injections, base64/custom-encoded exfiltration, or arbitrary domain-specific secrets outside those rule families.
 - **`fnv1a128-noncrypto` is structural tamper-evidence, NOT a cryptographic MAC/HMAC**: `blood-scrub` intentionally avoids unaudited `std.crypto` / `pkg/tls` / `pkg/jwt` / BLAKE3. Receipt digests detect accidental or naïve structural edits, not cryptographic forgery by an attacker controlling the receipt channel.
-- **Compiled locally only on Blood `0.0.21`**: All Blood checks and builds target `blood 0.0.21 (#6a1e4800, store vintage #84dcf744)` using `0.0.25`-compatible idioms; `blood-scrub` has not been compiled with a live `0.0.25` Blood compiler binary.
+- **Compiled live on Blood `0.0.25`**: Compiled, linted, and tested live on `blood 0.0.25 (store vintage #e480e909)` (upstream `v0.0.26` is newer and not yet adopted). Historical `v0.2.0` throughput tables above were recorded on `blood 0.0.21`.
 - **Synthetic/curated 500-payload corpus & same-machine baselines**: The M4 benchmark corpus (`bench/fixtures/corpus_500.jsonl`) is deterministically generated from adversarial and benign templates rather than live production traffic, and `bench/baseline.py` / `bench/baseline.mjs` are stdlib implementations on the same host.
 - **Python wrapper boundaries are black-box tested**: `mcp_stdio.py` and `scrub_verify.py` are Python 3 stdlib wrappers whose bounds, rate limits, and error sanitization are verified via black-box tests rather than Blood's compiler-checked `caps:`/`linear` guarantees.
 - **Bounded payload sizes**: One-shot CLI payloads, decoded `--session` `"payload"` fields, and `mcp_stdio.py` lines are capped at `1,048,576` bytes (`4,194,304` bytes for raw `--session` NDJSON wrapper lines); larger inputs are rejected cleanly.

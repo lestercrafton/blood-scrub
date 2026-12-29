@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 
 from typing import Any
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 SCHEMA_VERSION = "blood-scrub/v1"
 DIGEST_ALG = "fnv1a128-noncrypto"
 MAX_INPUT_BYTES = 1_048_576
