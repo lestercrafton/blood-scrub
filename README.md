@@ -348,3 +348,18 @@ All 6 runners (`blood_session`, `blood_oneshot`, `node_session`, `node_oneshot`,
 ## License
 
 Dual-licensed under **MIT OR Apache-2.0** ([`LICENSE-MIT`](LICENSE-MIT), [`LICENSE-APACHE`](LICENSE-APACHE)).
+
+## Part of the Blood Agent Guardrail Suite
+
+Use this repository standalone, or run all 8 engines together through **[`blood-gateway`](https://github.com/lestercrafton/blood-gateway)** — a single zero-dependency stdio & Streamable HTTP MCP proxy, CLI, and MCP server (`brew tap lestercrafton/tap && brew install blood-gateway`):
+
+| Stage | Repository | Role |
+|---|---|---|
+| Unified Gateway | [`blood-gateway`](https://github.com/lestercrafton/blood-gateway) | Drop-in MCP proxy, RBAC/SSRF/path gate, SQL/shell guard & FIPS 180-4 ledger |
+| 0. Pre-deploy | [`blood-preflight`](https://github.com/lestercrafton/blood-preflight) | Static traps, capability audit, SARIF & diagnostic compression |
+| 1. Ingress | [`blood-mcp-http`](https://github.com/lestercrafton/blood-mcp-http) | Streamable HTTP MCP transport & strict JSON-RPC validation |
+| 2. Triage | [`blood-route`](https://github.com/lestercrafton/blood-route) | Offline deterministic intent routing (zero model calls) |
+| 3. Payload Guard | [`blood-scrub`](https://github.com/lestercrafton/blood-scrub) | Secrets/PII redaction, Trojan-Source Unicode & OWASP LLM01 firewall |
+| 4. Budget & Loops | [`blood-meter`](https://github.com/lestercrafton/blood-meter) | Micro-USD/token budget ledger & step-cap enforcement |
+| 5. Action & HITL | [`latchscribe`](https://github.com/lestercrafton/latchscribe) | Draft-only staging, human approvals & durable retry/conflict policy |
+| 6. Eval & Replay | [`blood-cassette`](https://github.com/lestercrafton/blood-cassette) | Deterministic cassette replay & 5-class fault injection |
