@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes apply to the current `blood-scrub` `0.1.x` release line and the `blood-scrub/v1` schema.
+Security fixes apply to the current `blood-scrub` `0.3.x` release line and the `blood-scrub/v1` schema.
 
 ## Threat Model & Architecture
 
