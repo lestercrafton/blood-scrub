@@ -1,5 +1,7 @@
 # `blood-scrub` (`v0.4.0`)
 
+[![BloodPkg](https://bloodpkg.org/badge/lestercrafton/blood-scrub.svg)](https://bloodpkg.org/pkg/lestercrafton/blood-scrub/)
+
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Version: v0.4.0](https://img.shields.io/badge/version-v0.4.0-informational.svg)](workspace.blood)
 [![Blood Toolchain: 0.0.25](https://img.shields.io/badge/blood-0.0.25%20verified-orange.svg)](workspace.blood)
