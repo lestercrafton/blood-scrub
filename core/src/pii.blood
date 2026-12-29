@@ -101,7 +101,7 @@ priv fn is_valid_ssn_at(data: [u8], i: u64, n: u64) -> bool {
 
 priv fn luhn_check(digits: Vec<u8>) -> bool {
     let len = digits.len()
-    if len < 13u64 || len > 19u64 {
+    if len < 12u64 || len > 19u64 {
         return false
     }
     let first = digits[0]
@@ -153,7 +153,7 @@ priv fn try_match_cc_at(data: [u8], i: u64, n: u64, mut digits: Vec<u8>) -> Opti
         let c = data[pos]
         if is_digit(c) {
             if digits.len() >= 19u64 {
-                // Overlong digit run: cannot be a 13..19 digit card
+                // Overlong digit run: cannot be a 12..19 digit card
                 return .None
             }
             digits.push(c - 48u8)
@@ -171,7 +171,8 @@ priv fn try_match_cc_at(data: [u8], i: u64, n: u64, mut digits: Vec<u8>) -> Opti
         }
     }
 
-    if digits.len() < 13u64 || digits.len() > 19u64 {
+    // Short legacy card numbers also resemble ordinary account IDs.
+    if digits.len() < 12 || (digits.len() == 12 && !has_number_context(data, i, true, false)) {
         return .None
     }
     if pos < n {
@@ -264,12 +265,134 @@ priv fn is_nanp_lead_digit(b: u8) -> bool {
     b >= 50u8 && b <= 57u8
 }
 
+// Ambiguous local numbers need contact context. Only look through a few
+// short words, never back through another number, sentence, or JSON field.
+priv fn has_number_context(data: [u8], start: u64, card: bool, fallback: bool) -> bool {
+    let p = start
+    let floor = if p > 40u64 { p - 40u64 } else { 0u64 }
+    for _ in 0u64..5u64 {
+        while p > floor {
+            let c = data[p - 1u64]
+            if !is_ascii_ws(c) && c != ':' && c != '=' && c != '#' && c != '"' && c != '\'' && c != '_' {
+                break
+            }
+            p -= 1
+        }
+        let end = p
+        while p > floor && is_alpha(data[p - 1u64]) { p -= 1 }
+        if p == end || (p > 0 && (is_alpha(data[p - 1]) || is_digit(data[p - 1]))) { return fallback }
+        if card {
+            for word in ["card", "cc", "pan", "debit", "credit"] {
+                if end - p == word.len() && slice_eq_ci(data, p, word) { return true }
+            }
+        } else {
+            for word in ["phone", "telephone", "tel", "cell", "mobile", "fax", "desk", "call", "dial",
+                "reach", "sms", "text", "contact", "answering", "message", "messages", "callback"] {
+                if end - p == word.len() && slice_eq_ci(data, p, word) { return true }
+            }
+        }
+        // An explicit identifier label takes precedence over earlier context.
+        for word in ["id", "code", "order", "invoice", "date", "reference", "version", "ticket", "account", "pin",
+            "length", "count", "build", "amount", "timestamp", "value", "size", "email", "limit", "total"] {
+            if end - p == word.len() && slice_eq_ci(data, p, word) { return false }
+        }
+    }
+    fallback
+}
+
+priv fn phone_label_after(data: [u8], at: u64) -> bool {
+    if at >= data.len() || (data[at] != '-' && data[at] != ' ') { return false }
+    for label in ["office", "home", "work", "mobile", "cell", "fax", "phone", "desk"] {
+        if slice_eq_ci(data, at + 1, label) {
+            let end = at + 1 + label.len()
+            if end == data.len() || data[end] == ',' || data[end] == ';' || data[end] == '\n'
+                || data[end] == '\r' || data[end] == '.' || data[end] == '\\' { return true }
+        }
+    }
+    false
+}
+
+// A short, bounded parser for regional groupings and extensions. This
+// supplements the stricter stand-alone E.164 and NANP parsers below.
+priv fn contact_phone(data: [u8], start: u64, n: u64) -> Option<u64> {
+    if start + 7 > n || (start > 0 && is_phone_left_bad(data[start - 1])) { return .None }
+    let p = start
+    let international = data[p] == '+'
+    if international { p += 1 }
+    let count: u64 = 0
+    let group: u64 = 0
+    let groups: u64 = 0
+    let first: u64 = 0
+    let second: u64 = 0
+    let sep: u8 = 0
+    let parens = false
+    while p < n {
+        let c = data[p]
+        if is_digit(c) {
+            count += 1
+            if count > 15 { return .None }
+            group += 1
+            p += 1
+        } else if c == '(' && !parens && (p == start || (count > 0 && count <= 3)) {
+            p += 1
+            let area = p
+            while p < n && p - area < 5 && is_digit(data[p]) { p += 1 }
+            if p == n || data[p] != ')' || p == area || (!international && p - area < 2) { return .None }
+            count += p - area
+            parens = true
+            sep = 0
+            group = 0
+            p += 1
+            if p < n && data[p] == ' ' { p += 1 }
+            if p == n || !is_digit(data[p]) { return .None }
+        } else if group > 0 && is_nanp_sep(c) && p + 1 < n && (is_digit(data[p + 1]) || (count <= 3 && data[p + 1] == '(')) {
+            if sep != 0 && sep != c { return .None }
+            sep = c
+            if groups == 0 { first = group }
+            if groups == 1 { second = group }
+            groups += 1
+            if groups > 5 { return .None }
+            group = 0
+            p += 1
+        } else { break }
+    }
+    if count < 7 || group == 0 || (sep == '.' && (first < 2 || groups < 2)) { return .None }
+    // Exclude common dates and IPv4-like addresses even in a contact field.
+    if !parens && groups == 2 && second <= 2
+        && ((first == 4 && group <= 2) || (first <= 2 && (group == 4 || group <= 2))) { return .None }
+    if sep == '.' && (groups == 3 || (groups > 3 && (first != 2 || second != 2 || group != 2))) { return .None }
+    if !international && !parens && count == 8 && groups == 0 {
+        let year = parse_4_digits(data, start)
+        let month = parse_2_digits(data, start + 4)
+        let day = parse_2_digits(data, start + 6)
+        if year >= 1900 && year <= 2099 && month >= 1 && month <= 12 && day >= 1 && day <= 31 { return .None }
+    }
+    let ext = p
+    if ext < n && data[ext] == ' ' { ext += 1 }
+    if slice_eq_ci(data, ext, "ext") || slice_eq_ci(data, ext, "x") {
+        ext += if slice_eq_ci(data, ext, "extension") { 9u64 }
+            else if slice_eq_ci(data, ext, "ext") { 3u64 } else { 1u64 }
+        if ext < n && data[ext] == '.' { ext += 1 }
+        if ext < n && data[ext] == ' ' { ext += 1 }
+        let digits = ext
+        while ext < n && ext - digits < 6 && is_digit(data[ext]) { ext += 1 }
+        if ext > digits && (ext == n || !is_word_b(data[ext])) { p = ext }
+    }
+    let labeled = phone_label_after(data, p)
+    if p < n && !labeled && (is_word_b(data[p]) || data[p] == '-' || data[p] == '/'
+        || (data[p] == '.' && p + 1 < n && is_word_b(data[p + 1]))) { return .None }
+    if !has_number_context(data, start, false, labeled) { return .None }
+    .Some(p)
+}
+
 priv fn try_match_phone_at(data: [u8], i: u64, n: u64) -> Option<u64> {
     if i > 0u64 && is_phone_left_bad(data[i - 1u64]) {
         return .None
     }
 
     let b = data[i]
+
+    if contact_phone(data, i, n) is .Some(end) { return .Some(end) }
 
     // Case 1: starts with '+' -> either E.164 (+[1-9][0-9]{7,14}) or +1<sep>NANP
     if b == 43u8 {
@@ -467,6 +590,15 @@ priv fn try_match_phone_at(data: [u8], i: u64, n: u64) -> Option<u64> {
     .None
 }
 
+// Numeric local parts must not be partially replaced before the email
+// scanner reaches the at-sign. Its local part is limited to 64 bytes.
+priv fn starts_email(data: [u8], i: u64, n: u64, min_start: u64) -> bool {
+    let at = i
+    while at < n && at - i < 64 && is_email_local(data[at]) { at += 1 }
+    if at == n || data[at] != '@' { return false }
+    try_match_email_at(data, at, n, min_start) is .Some(_)
+}
+
 pub fn scan_pii_bytes_scratch(data: [u8], excluded: Vec<TextEdit>, mut cc_digits: Vec<u8>) -> Vec<TextEdit> {
     let edits: Vec<TextEdit> = Vec.new()
     let n = data.len()
@@ -509,7 +641,13 @@ pub fn scan_pii_bytes_scratch(data: [u8], excluded: Vec<TextEdit>, mut cc_digits
             continue
         }
 
-        // 2 & 3 & 4 (digit branch): SSN, Credit Card, or NANP Phone
+        if (is_digit(b) || b == '+') && (i == 0 || !is_phone_left_bad(data[i - 1]))
+            && starts_email(data, i, n, min_email_start) {
+            i += 1
+            continue
+        }
+
+        // 2 & 3 & 4 (digit branch): SSN, Credit Card, or Phone
         if b >= 48u8 && b <= 57u8 {
             if is_valid_ssn_at(data, i, n) {
                 let ee = i + 11u64
@@ -547,7 +685,7 @@ pub fn scan_pii_bytes_scratch(data: [u8], excluded: Vec<TextEdit>, mut cc_digits
                 .None => {},
             }
 
-            if b >= 49u8 {
+            if i + 7 <= n {
                 match try_match_phone_at(data, i, n) {
                     .Some(pe) => {
                         if !overlaps_any_edit(excluded, i, pe) && !overlaps_any_edit(edits, i, pe) {

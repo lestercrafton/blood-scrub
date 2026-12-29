@@ -130,7 +130,7 @@ def suite_2_scrub_payload() -> None:
         is_err, rep1 = mcp.call_tool("scrub_payload", {"payload": "Clean system status.", "source_tag": "unit"}, req_id=10)
         assert not is_err and rep1["decision"] == "ALLOW" and rep1["exit_code"] == 0
 
-        sec = "ghp_abcdefghijklmnopqrstuvwxyz012345"
+        sec = "ghp_" + "a1b2c3d4" * 4
         is_err, rep2 = mcp.call_tool("scrub_payload", {"payload": f"token={sec} mail=alice@example.org"}, req_id=11)
         assert not is_err and rep2["decision"] == "REDACTED" and rep2["exit_code"] == 0
         assert "[REDACTED:SECRET:GITHUB_TOKEN]" in rep2["scrubbed_text"]
@@ -186,7 +186,7 @@ def suite_4_scrub_policy_check() -> None:
         is_err, err_txt = mcp.call_tool("scrub_policy_check", {"payload": "hi"}, req_id=30)
         assert is_err and "policy" in err_txt.lower()
 
-        sec = "AKIA" + "1234567890ABCDEF"
+        sec = "AKIA" + "01234567" * 2
         is_err, r_allow = mcp.call_tool(
             "scrub_policy_check",
             {"payload": f"key={sec}", "policy": {"block_on_secret": False}},
@@ -300,13 +300,15 @@ def suite_10_zero_leaks_and_clean_tree() -> None:
     mcp = McpProc()
     try:
         mcp.initialize()
-        secret = "sk-proj-" + "secretval1234567890abcdef"
+        suffix = "a1b2c3d4" * 4
+        secret = f"sk-proj-{suffix}"
         is_err, rep = mcp.call_tool(
             "scrub_policy_check",
             {"payload": f"key={secret}", "policy": {"block_on_secret": True}},
             req_id=200,
         )
         assert not is_err
+        assert rep["decision"] == "BLOCKED" and rep["scrubbed_text"] is None
         raw_json = json.dumps(rep)
         assert secret not in raw_json
     finally:

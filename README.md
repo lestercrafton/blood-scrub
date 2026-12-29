@@ -6,7 +6,25 @@
 
 Linear-typed untrusted payload scrubber, secret & synthetic PII redactor, Unicode smuggling neutralizer, OWASP LLM01 / BIPIA / InjecAgent prompt-injection firewall, and strict RFC 8259 / RFC 7493 JSON guard written in Anomaly's [Blood](https://github.com/anomalyco/blood) programming language, dual-licensed under **MIT OR Apache-2.0**.
 
-> **Status**: Pre-alpha (`v0.3.0`). Compiled and verified live on `blood 0.0.25 (store vintage #e480e909)` on `macOS 15.8.2 (24H232)` (`arm64`, Apple M3 Max). All synthetic benchmarks, 6 accepted external suites, and 10/10 MCP black-box suites below are verified via `python3 -I bench/recount.py`, `python3 -I bench/recount_accepted.py`, and [`bench/accepted_benchmarks.md`](bench/accepted_benchmarks.md).
+> **Pre-alpha** · The latest tagged release is v0.3.0. The current source uses Blood 0.0.25 and includes unreleased redaction changes.
+
+## Current benchmark results
+
+On the 1,500 synthetic messages in [Presidio Research](https://github.com/microsoft/presidio-research/blob/0cee07641b217475642b3d662308d67e99b027f2/data/synth_dataset_v2.json), the Blood engine matched all 293 labeled spans across four target categories. This public set informed development. Use a separate evaluation before adopting these rules.
+
+| Entity | v0.3.0 exact spans | Current exact spans |
+|---|---:|---:|
+| Phone | 17/92 | 92/92 |
+| Payment card | 126/136 | 136/136 |
+| Email | 49/49 | 49/49 |
+| US SSN | 16/16 | 16/16 |
+
+The earlier overlap metric credited 18 phone detections, including one partial match. The exact check requires a matching category and both UTF-8 byte boundaries. Both builds had zero detections on 113 unlabeled messages and three extra card detections on numeric portions of other identifiers. Those identifiers remain sensitive.
+
+The [six-suite rerun](bench/results/accepted/accepted_unreleased.json) includes 340/340 JSON parser decisions in agreement and no leaks on 51 generated secrets. The structural injection rules caught all 1,054 enhanced InjecAgent examples and none of the 1,054 base or 125 standalone BIPIA examples. Use separate authorization and review for tool actions. Performance varies by workload.
+
+To rerun the span check, build the CLI and run `python3 -IB bench/check_spans.py /path/to/synth_dataset_v2.json`. For the full suite, follow the [pinned data setup](bench/accepted_benchmarks.md) and use `--tag unreleased`. Historical numbers below refer to the releases specified. The standalone Python companion has its own narrower phone rules.
+
 
 ---
 
@@ -16,7 +34,7 @@ Full architecture-grounded analysis, integration diagrams, and buyer pain points
 
 1. **Enterprise MCP & Tool-Output Ingress/Egress Firewall** — Compile-time linear taint boundary (`UntrustedPayload -> ScrubbedPayload`), `core/` `caps: []`, Stage-A-first Unicode smuggling neutralization, and inline-only `mcp_stdio.py` (`3` tools, zero filesystem path params).
 2. **Pre-LLM Secret & Credential Leakage Prevention (DLP)** — **`100.0%` R / `0` leaks / `5.94 ms`** vs `gitleaks 8.30.1` (`76.47%` R / `25.97 ms`) across 12 rule families (AWS, GitHub, LLM/`hf_`, Slack/webhook, Stripe, Google, JWT, `npm_`/`pypi-`/`SG.`, PEM, DB URI, Bearer, generic assignments).
-3. **Regulated PII Redaction & Deterministic Audit Trails** — `microsoft/presidio-research` `synth_dataset_v2.json`: `EMAIL 100%`, `SSN 100%`, `CC 126/126` (13–19d Luhn), `PHONE 19.57%`, `0/113` benign FPs, with non-leaking `fnv1a128-noncrypto` receipts (structural tamper-evidence — not a cryptographic MAC).
+3. **PII redaction** — The Blood engine detects contextual phone and card numbers, email addresses and US SSNs. See the [current results and limitations](#current-benchmark-results).
 4. **Deterministic Indirect Prompt-Injection Pre-Filter (OWASP LLM01)** — `InjecAgent` enhanced **`1,054/1,054 (100%)`**, `PINT example-dataset` **`2/2 (100%)`** (`0/6` neg FPs), `BIPIA` **`0/50`** benign email FPs (honest `0%` on semantic-only `base`/standalone attacks).
 5. **High-Throughput CI/CD, API & Log Sanitization + Strict JSON Gate** — **`340/340` `nst/JSONTestSuite` parity** (RFC 7493 lone surrogates, `\uXXXX` duplicate keys, `NaN`/`Infinity`, depth bombs); `twitter.json` **`57.07 MB/s` (`24.02 MB` RSS)** — **`11.7×` faster / `9.8×` less RAM** than Node.js and **`57.6×` faster / `5.2×` less RAM** than Python.
 
@@ -30,7 +48,7 @@ Full architecture-grounded analysis, integration diagrams, and buyer pain points
 2. **Stage A — Unicode Smuggling & Control-Char Neutralization (`core/src/unicode.blood`)**: Runs **first** so invisible zero-width & format/math ops (`U+200B..U+200F`, `U+2060..U+2064`, `U+FEFF`, `U+034F`, `U+180E`), bidirectional overrides (`U+202A..U+202E`, `U+2066..U+2069`, `U+061C`), Tag block & Variation Selectors Supplement (`U+E0000..U+E007F`, `U+E0100..U+E01EF`), and disallowed ASCII/C1 control chars cannot split tokens or hide injections. Normal UTF-8 and single-scalar emoji pass through untouched.
 3. **Stage B — Strict RFC 8259 / RFC 7493 JSON Structural Guard (`core/src/json_guard.blood`)**: When `strict_json: true`, validates the Stage-A normalized payload in a single `std.json.Cursor` pass plus SIMD-fast `validate_all_json_surrogates`, blocking nesting depth `> max_json_depth` (`STRUCT_JSON_DEPTH`), duplicate object keys including `\uXXXX` escapes (`STRUCT_JSON_DUPLICATE_KEY`), lone/inverted UTF-16 surrogates, and `NaN`/`Infinity`/`-Infinity`/trailing tokens (`STRUCT_JSON_INVALID`).
 4. **Stage C — 12 Secret Rule Families (`core/src/secrets.blood`)**: Redacts AWS access keys, GitHub tokens, LLM API keys (incl. `hf_`), Slack tokens & incoming webhooks, Stripe keys, Google API keys, JWT tokens (`SECRET_JWT_TOKEN`), provider tokens (`npm_`, `pypi-AgEI`, `SG.` under `SECRET_PROVIDER_TOKEN`), PEM private key blocks, DB URI credentials, Authorization Bearer tokens, and generic secret assignments (incl. `aws_secret_access_key`, `signing_secret`, `webhook_secret`, `refresh_token`, excluding common placeholders) to `[REDACTED:SECRET:<CLASS>]` without echoing raw secret bytes.
-5. **Stage D — 4 Synthetic PII Rule Families (`core/src/pii.blood`)**: Redacts emails, US SSNs (`001..899` excluding `666`), Luhn-validated payment cards (13–19 digits with uniform/no separators and hex/hyphen boundary checks), and E.164 / US NANP phone numbers (excluding version strings, dates, scientific notation, and UUIDs) on spans not already redacted by Stage C.
+5. **Stage D — PII redaction** — The engine checks email addresses, US SSNs, Luhn-valid cards and phone numbers. It requires a card label for 12-digit numbers and uses conventional 13–19 digit checks otherwise. Local phone formats and extensions need a nearby contact label or cue. Dates, identifiers and unlabeled numbers can be ambiguous.
 6. **Stage E — Prompt-Injection Firewall (`core/src/injection.blood`)**: Detects OWASP LLM01 / BIPIA / InjecAgent patterns (`INJ_INSTRUCTION_OVERRIDE`, `INJ_CHAT_TEMPLATE_DELIMITER`, `INJ_EXFIL_DIRECTIVE`, `INJ_ROLE_HIJACK`) with ASCII whitespace collapsing over Stage-A normalized text while preserving zero false positives on single technical words (`"system"`, `"ignore"`, `"instructions"`, `"override"`, `"token"`) and benign defensive prose.
 7. **Stage F — Structural Tamper-Evident Receipt (`core/src/digest.blood`)**: Seals `ScrubReceipt` (`input_digest`, `output_digest`, `receipt_tag`) using a pure-Blood 128-bit dual-lane `fnv1a128-noncrypto` digest (`std.u64.wrapping_mul`, `wrapping_add`, `rotate_left`, `^`). **This provides structural tamper-evidence only and is NOT a cryptographic MAC/HMAC.**
 
@@ -128,7 +146,7 @@ Examples:
 
 ```sh
 # 1. One-shot raw scrub
-printf 'Authorization: Bearer secret_token_value_123456 email=alice@example.org\n' \
+printf 'Authorization: Bearer %s email=alice@example.org\n' 'synthetic-demo-1234' \
   | ./cli/blood-scrub scrub --raw
 
 # 2. Envelope JSON with strict_json enabled

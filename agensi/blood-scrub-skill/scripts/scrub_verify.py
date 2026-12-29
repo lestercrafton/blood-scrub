@@ -872,17 +872,20 @@ def demo() -> dict[str, Any]:
     )
 
     # 2. All 10 secret classes redacted with zero raw secret leakage
+    # Deterministic synthetic values, constructed only during the demo.
+    body = "a1B2c3D4" * 4
+    kind = "RSA PRIVATE KEY"
     raw_secrets = [
-        "AKIAIOSFODNN7EXAMPLE",
-        "ghp_" + "1234567890abcdefghij1234567890abcd",
-        "sk-ant-" + "api03-secretvalue1234567890",
-        "xoxb-" + "123456789012-123456789012-secretTokenValue",
-        "sk_live_" + "51H7FakeStripeKeyValue999",
-        "AIzaSyDummyGoogleApiKey1234567890123456",
-        "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA123456\n-----END RSA PRIVATE KEY-----",
-        "postgres://admin_user:SuperSecretPass99@db.example.internal:5432/prod",
-        "Authorization: Bearer " + "eyJhbGciOiJIUzI1NiJ9.payload123.sig456",
-        'client_secret="my_super_secret_token_value_99"',
+        "AKIA" + "01234567" * 2,
+        "ghp_" + body,
+        "sk-ant-api03-" + body,
+        "xoxb-" + "123456789012-123456789012-" + body,
+        "sk_live_" + body,
+        "AIza" + body + "123",
+        f"-----BEGIN {kind}-----\n{body}\n-----END {kind}-----",
+        f"postgres://admin_user:{body}@db.example.internal:5432/prod",
+        f"Authorization: Bearer {body}",
+        f'client_secret="{body}"',
     ]
     sec_payload = (
         f"aws={raw_secrets[0]} gh={raw_secrets[1]} llm={raw_secrets[2]} "
@@ -901,12 +904,7 @@ def demo() -> dict[str, Any]:
         "SECRET_PRIVATE_KEY", "SECRET_DB_CREDENTIALS", "SECRET_BEARER_TOKEN",
         "SECRET_GENERIC_ASSIGNMENT",
     }
-    no_secret_leaked = (
-        all(s not in (sec_res["scrubbed_text"] or "") for s in raw_secrets)
-        and "SuperSecretPass99" not in sec_json
-        and "my_super_secret_token_value_99" not in sec_json
-        and "AKIAIOSFODNN7EXAMPLE" not in sec_json
-    )
+    no_secret_leaked = all(s not in sec_json for s in raw_secrets) and body not in sec_json
     check(
         "All 10 secret rule classes detected and zero raw secret bytes leaked",
         sec_res["decision"] == "REDACTED"
@@ -968,7 +966,7 @@ def demo() -> dict[str, Any]:
             "password = os.environ.get('PW'); secret_key = load_from_vault(); "
             "api_key=fetch_secret_val(123); api_key = fetch_secret_val (123); "
             "api_key = $MY_API_KEY_ENV; passwd = process.env.DB_SECRET_KEY; "
-            "api_key = env.MY_SECRET_VAR_123"
+            "api_key = env.EXAMPLE_VAR"
         )
     })
     check(
